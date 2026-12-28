@@ -32,7 +32,13 @@ reject() {
 
 install_skill
 install_skill
+[[ ! -e $CODEX_HOME/skills/grok ]] || fail
+reject install_skill bad
+reject install_skill ../grok
+reject install_skill agy grok
+reject install_skill --uninstall --uninstall
 cmp "$script" "$root/skills/agy/scripts/consult.sh"
+cmp "$dest/scripts/consult-common.sh" "$root/scripts/consult-common.sh"
 [[ ! -e $HOME/.codex && ! -e $dest/tests && ! -e $dest/install.sh ]] || fail
 (unset CODEX_HOME; install_skill; [[ -f $HOME/.codex/skills/agy/SKILL.md ]] || fail; install_skill --uninstall)
 printf 'ok - default and custom homes, repeated install\n'
@@ -221,6 +227,73 @@ printf '%s\n' "$success" >"$TRACE/reply"
 EXIT_CODE=1 reject consult ask <material
 printf 'ok - no partial output on invalid events or CLI failure\n'
 
+# The Grok skill is optional, uses its own CLI, and never falls back to agy.
+gd=$CODEX_HOME/skills/grok
+gscript=$gd/scripts/consult.sh
+grok_consult() { bash "$gscript" "$@"; }
+install_skill grok
+install_skill grok
+cmp "$gd/scripts/consult-common.sh" "$root/scripts/consult-common.sh"
+before=$(cat "$TRACE/count")
+reject grok_consult review <material
+grok_consult review --dry-run <material >gpreview
+reject grok_consult review <<<'xai-DUMMY_FOR_TEST_ONLY'
+reject grok_consult ask --model --continue <material
+[[ $(cat "$TRACE/count") == "$before" ]] || fail
+printf 'keep' >"$gd/.extra"
+reject install_skill grok --uninstall
+rm "$gd/.extra"
+printf 'ok - separate installation and no fallback to agy\n'
+
+mkdir "$sandbox/only-grok"
+cat >"$sandbox/only-grok/grok" <<'FAKE'
+#!/bin/bash
+set -eu
+printf x >>"$TRACE/gcount"
+printf '%s\n' "$@" >"$TRACE/gargs"
+pwd >"$TRACE/gcwd"
+while IFS= read -r line; do printf '%s\n' "$line"; done >"$TRACE/grequest"
+printf '%s\n' '{"type":"system","subtype":"init"}' '{"type":"user","message":{}}' \
+    '{"type":"thinking","text":"private"}' '{"type":"assistant","message":{"content":"draft"}}'
+while IFS= read -r line; do printf '%s\n' "$line"; done <"$TRACE/greply"
+exit "${EXIT_CODE:-0}"
+FAKE
+chmod +x "$sandbox/only-grok/grok"
+ln -s "$sandbox/only-grok/grok" "$sandbox/bin/grok"
+gok='{"type":"result","subtype":"success","is_error":false,"result":"建议\n\"中文\""}'
+printf '%s\n' '{"result":"建议\n\"中文\"","is_error":false,"type":"result","subtype":"success","session_id":"private"}' >"$TRACE/greply"
+PATH="$sandbox/only-grok" "$BASH" "$gscript" review --model grok-demo <material >actual
+[[ $(cat actual) == "$gok" && $(cat "$TRACE/gcwd") -ef $gd/empty ]] || fail
+cmp gpreview "$TRACE/grequest"
+gargs=$(cat "$TRACE/gargs")
+[[ $gargs == *$'--model\ngrok-demo'* && $gargs == *$'--output-format\nstream-json'* ]] || fail
+[[ $gargs == *$'--permission-mode\ndontAsk'* && $gargs == *$'--max-turns\n1'* ]] || fail
+[[ $gargs == *$'--tools\n\n'* && $gargs == *$'--sandbox\nenabled'* ]] || fail
+[[ $gargs != *second* && $gargs != *--always-approve* && $gargs != *--continue* ]] || fail
+for flag in -p --verbatim --no-memory --no-subagents --disable-web-search; do
+    [[ $'\n'$gargs$'\n' == *$'\n'"$flag"$'\n'* ]] || fail
+done
+for action in Bash Edit Read Grep MCPTool WebFetch WebSearch; do
+    [[ $gargs == *$'--deny\n'"$action"$'\n'* ]] || fail
+done
+[[ $(cat "$TRACE/gcount") == x ]] || fail
+printf 'ok - Grok uses raw stdin, isolated directory, no agy and restricted single-turn flags\n'
+
+for bad in '' "$success" '{"type":"result","subtype":"success","is_error":true,"result":"wrong"}' \
+    '{"type":"result","subtype":"error","is_error":false,"result":"wrong"}' \
+    '{"type":"result","subtype":"success","result":"missing error flag"}' \
+    '{"type":"result","subtype":"success","is_error":false,"result":"\n "}' \
+    '{"type":"result","subtype":"success","is_error":false,"result":{"text":"nested"}}' \
+    '{"type":"result","subtype":"success","is_error":false,"result":"dup","result":"key"}' \
+    '{"type":"tool_call"}'$'\n'"$gok" "$gok"$'\n'"$gok" "$gok"$'\n''{"type":"assistant"}'; do
+    printf '%s\n' "$bad" >"$TRACE/greply"
+    reject grok_consult review <material
+done
+printf '%s\n' "$gok" >"$TRACE/greply"
+EXIT_CODE=1 reject grok_consult ask <material
+[[ $(cat "$TRACE/count") == "$before" ]] || fail
+printf 'ok - Grok rejects incomplete, error, tool and cross-provider events\n'
+
 # Both the CLI and an inherited pipe must be bounded by the same deadline.
 cat >"$sandbox/bin/agy" <<'FAKE'
 #!/bin/bash
@@ -235,6 +308,9 @@ for mode in wait exit; do
     [[ $(cat "$sandbox/err") == *超时* && $((SECONDS-start)) -lt 5 ]] || fail
 done
 [[ $(cat "$TRACE/timed") == xx ]] || fail
+cp "$sandbox/bin/agy" "$sandbox/only-grok/grok"
+MODE=wait reject grok_consult ask --timeout 1 <material
+[[ $(cat "$sandbox/err") == *'Grok Build 超时'* && $(cat "$TRACE/timed") == xxx ]] || fail
 printf 'ok - timeout without resubmission\n'
 
 # Cancel only the top-level script. Its CLI must exit before the deadline,
@@ -261,6 +337,15 @@ fi
 printf 'ok - cancellation stops the CLI and removes the temporary workspace\n'
 
 install_skill --uninstall
+install_skill --uninstall
+[[ -f $gscript && ! -e $dest ]] || fail
+install_skill grok --uninstall
+install_skill grok
+[[ -f $gscript && ! -e $dest ]] || fail
+grok_consult ask --dry-run <material >/dev/null
+install_skill agy
+install_skill --uninstall grok
+[[ ! -e $gd && -f $script ]] || fail
 install_skill --uninstall
 [[ ! -e $dest && $(cat "$CODEX_HOME/config.toml") == keep ]] || fail
 [[ $(cat "$CODEX_HOME/skills/other/SKILL.md") == keep ]] || fail
