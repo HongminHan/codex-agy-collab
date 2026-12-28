@@ -115,6 +115,9 @@ for text in '' '   ' $'ok\xff' $'\xed\xa0\x80' $'\xf4\x90\x80\x80' $'\x1b' $'dif
             'password="a test value"' "secret_key='a test value'" 'api_key="abc;defghijkl"' \
             'password="abc,defghijkl"' 'API_KEY="${VAR}-DUMMY_FOR_TEST"' 'api_key="process.env.KEY"' \
             'Authorization: Bearer abcdefghijklmnop' \
+            'bearer AbCdEfGhIjKlMnOp' 'rename from .env' 'rename to src/.env.production' \
+            'password="a\"FAKE_FOR_TEST"' '{"password":"a\"FAKE_FOR_TEST"}' \
+            'password="$a"FAKE_FOR_TEST' 'password="${MY_PASS:-FAKE_FOR_TEST}"' \
             'api_key = process.env.OK; password="DUMMY_FOR_TEST_ONLY"' \
             $'+++ b/.env.example\n+API_TOKEN=DUMMY_FOR_TEST_ONLY' \
             '{"api_key":"abcdefghijk"}' 'Authorization: Bearer abcdefg123456789'; do
@@ -124,6 +127,8 @@ for text in 'const apiKey = process.env.SERVICE_KEY' '+++ b/.env.example' 'acces
             'API_KEY="${API_KEY}"' 'PASSWORD="$DATABASE_PASSWORD"' 'password: undefined' \
             'api_key = os.getenv("API_KEY")' "api_key = os.getenv('API_KEY')" \
             'use bearer authentication' $'bearer\nsomeordinaryword' \
+            'Use bearer authentication.' 'bearer authentication/OAuth' 'rename from .env.template' \
+            'password="${MY_PASS:-}"' 'password="${MY_PASS:?}"' \
             'diff --git a/.env.template b/.env.sample' 'API_TOKEN=${SERVICE_TOKEN}' 'apiKey = $SERVICE_KEY'; do
     consult review --dry-run <<<"$text" >/dev/null
 done

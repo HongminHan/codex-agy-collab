@@ -64,18 +64,19 @@ read_material() {
         if [[ $body =~ $pattern ]]; then fail '检测到疑似凭据或敏感文件，请先检查并脱敏。'; fi
     done
 
-    # Outside an Authorization field, skip ordinary words like "authentication".
+    # Allow the term "bearer authentication" in prose, never in a header.
     local bearer='bearer[[:blank:]]+([a-z0-9._~+/-]{12,})'
+    local prose='^authentication([.]|/oauth[0-9.]*)?$'
     local rest=$body paths match value
     while [[ $rest =~ $bearer ]]; do
         match=${BASH_REMATCH[0]}
         value=${BASH_REMATCH[1]}
-        [[ $value == *[!a-z]* || ${#value} -ge 20 ]] && fail '检测到疑似凭据，请先检查并脱敏。'
+        [[ $value =~ $prose ]] || fail '检测到疑似凭据，请先检查并脱敏。'
         rest=${rest#*"$match"}
     done
 
     # Check both sides of a rename. A template name only exempts that path.
-    local header=$'(^|\n)(diff --git |--- |[+][+][+] )([^\n]*)'
+    local header=$'(^|\n)(diff --git |--- |[+][+][+] |rename from |rename to |copy from |copy to )([^\n]*)'
     local sensitive='(^|[[:blank:]"/\\])([.]env([.][^[:space:]"]+)?|id_rsa|id_ed25519|[.]npmrc)([[:space:]"]|$)'
     rest=$body
     while [[ $rest =~ $header ]]; do
@@ -91,15 +92,20 @@ read_material() {
     done
 
     # Scan each assignment, including whitespace inside quoted values.
-    local assignment=$'(api[_-]?(key|token)|access[_-]?token|password|secret([_-]?key)?)["\x27]?[[:blank:]]*[:=][[:blank:]]*("[^"\n]+|\x27[^\x27\n]+|[^[:space:]"\x27,;]+)'
+    local assignment=$'(api[_-]?(key|token)|access[_-]?token|password|secret([_-]?key)?)["\x27]?[[:blank:]]*[:=][[:blank:]]*'
+    assignment+=$'("([^"\\\\\n]|\\\\[^\n])+|\x27([^\x27\\\\\n]|\\\\[^\n])+|[^[:space:]"\x27,;]+)'
     local reference='^(undefined|process[.]env[.][a-z_][a-z_0-9]*)$'
-    local variable='^"?[$]([a-z_][a-z_0-9]*|[{][a-z_][a-z_0-9]*[}])$'
+    local variable='^"?[$]([a-z_][a-z_0-9]*|[{][a-z_][a-z_0-9]*(:[-?])?[}])$'
+    local concatenated=$'^["\x27][a-z0-9_]'
     local getenv_arg=$'^("[a-z_][a-z_0-9]*"|\x27[a-z_][a-z_0-9]*\x27)[[:blank:]]*[)]'
     rest=$body
     while [[ $rest =~ $assignment ]]; do
         match=${BASH_REMATCH[0]}
         value=${BASH_REMATCH[4]}
         rest=${rest#*"$match"}
+        if [[ $value == \"* || $value == \'* ]]; then
+            [[ $rest =~ $concatenated ]] && fail '检测到疑似拼接的凭据，请先检查并脱敏。'
+        fi
         [[ $value =~ $reference || $value =~ $variable ]] && continue
         [[ $value == 'os.getenv(' && $rest =~ $getenv_arg ]] && continue
         case $value in \"*|\'*) value=${value:1} ;; esac
@@ -165,17 +171,28 @@ fi
 ) || fail '工作目录非空，未发送。'
 cd -P -- "$work"
 
+# Remember a signal even if Bash has forked but has not assigned $! yet.
+stop_group() {
+    trap '' HUP INT TERM
+    kill "-$1" -- "-$2" 2>/dev/null || :
+    wait "$2" 2>/dev/null || :
+    exit 1
+}
+
 # The pipeline and any CLI descendants share a new process group. FD 3
 # carries only the validated event, never the CLI's own output descriptors.
 run_agy() {
+    local stopping=false child status=0
+    trap 'stopping=true' HUP INT TERM
     set -m
     (
         set +m
         "$agy" "${args[@]}" <<<"$message" 3>&- | final_event >&3 3>&-
     ) >/dev/null &
-    local child=$! status=0
+    child=$!
     set +m
-    trap 'kill -KILL -- "-$child" 2>/dev/null || :; exit 1' HUP INT TERM
+    trap 'stop_group KILL "$child"' HUP INT TERM
+    if "$stopping"; then stop_group KILL "$child"; fi
     printf '%s\n' "$child"
     wait "$child" 2>/dev/null || status=$?
     trap - HUP INT TERM
@@ -184,11 +201,14 @@ run_agy() {
 }
 
 watchdog() {
-    local child done_line started=$SECONDS
-    IFS= read -r child || return 1
+    local child done_line started
+    IFS= read -r child && [[ $child =~ ^[1-9][0-9]*$ ]] || return 1
+    started=$SECONDS
     if IFS= read -r -t "$timeout" done_line; then
-        [[ $done_line == done ]]
-        return
+        [[ $done_line == done ]] && return 0
+        kill -KILL -- "-$child" 2>/dev/null || :
+        printf '调用控制通道返回了无效状态。\n' >&2
+        return 1
     fi
     kill -KILL -- "-$child" 2>/dev/null || :
     # Bash 3.2 returns 1 on both EOF and timeout.
@@ -276,18 +296,18 @@ final_event() {
 
 # Bash defers signal traps inside foreground command substitutions. Wait
 # for a supervisor group so a signal to this script also stops run_agy.
+stopping=false
+trap 'stopping=true' HUP INT TERM
 set -m
 (
     set +m
-    answer=$({ run_agy | watchdog; } 3>&1) || exit 1
+    # Defer termination until run_agy has had a chance to reap the CLI.
+    trap 'exit 1' HUP INT TERM
+    answer=$(trap 'exit 1' HUP INT TERM; { run_agy | watchdog; } 3>&1) || exit 1
     printf '%s\n' "$answer"
 ) &
 supervisor=$!
 set +m
-cancel() {
-    kill -TERM -- "-$supervisor" 2>/dev/null || :
-    wait "$supervisor" 2>/dev/null || :
-    exit 1
-}
-trap cancel HUP INT TERM
+trap 'stop_group TERM "$supervisor"' HUP INT TERM
+if "$stopping"; then stop_group TERM "$supervisor"; fi
 wait "$supervisor" 2>/dev/null || fail '未取得唯一的成功答复，请检查 agy 的错误提示和版本。未自动重试。'
