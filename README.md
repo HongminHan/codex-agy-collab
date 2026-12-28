@@ -37,13 +37,16 @@ bash install.sh
 
 默认沿用 CLI 的当前模型。需要指定时，在请求中写上 `agy models` 列出的模型 ID。单独安装本技能不会让普通开发任务自动外发代码。
 
+咨询默认等待 300 秒，代码审查默认等待 600 秒。需要更长时间时可以说「让 agy 审查，超时设为 900 秒」，对应脚本参数 `review --timeout 900`。可选 1 至 86400 的整数秒，从启动 CLI 开始计时。超时或收到中断信号时，脚本会终止本次调用的本地进程组，不自动重发。已发出的请求仍可能消耗额度。
+
 ## 发送范围
 
-每次真实调用会把选中的材料提交给 Antigravity。发送前检查项目的外发要求，去掉凭据、个人数据和无关代码。脚本只拦截部分常见敏感模式。可以先要求 Codex 用 `--dry-run` 展示将要发送的内容。
+每次真实调用会把选中的材料提交给 Antigravity。发送前检查项目的外发要求，去掉凭据、个人数据和无关代码。可以先要求 Codex 用 `--dry-run` 展示将要发送的内容。
 
 - 脚本只接收标准输入中的 UTF-8 文本，单次最多 96 KiB。它不会主动收集整个仓库或聊天记录。
+- 脚本会检查常见凭据赋值、带密码的连接串和敏感文件名。可以提交 `.env.example`、`.env.sample` 和 `.env.template` 的变更，文件内容仍会检查。请在发送前自行核对，过滤规则可能漏报或误报。
 - 每次在独立于项目的空目录启动新的 [CLI 会话](https://antigravity.google/docs/cli/headless/)，用[会话权限规则](https://antigravity.google/docs/permissions/?tab=cli)拒绝模型工具读写文件、执行命令、访问 URL 或调用 MCP。CLI 自身仍使用本机账号、配置与会话存储。
-- 脚本通过标准输入发送单条消息，保留成功的最终 JSON 事件。Codex 从 `result.response` 读取意见并核验。超时不自动重发。审查将受所选材料限制。
+- 脚本通过标准输入发送单条消息，保留成功的最终 JSON 事件。Codex 从 `result.response` 读取意见并核验。审查范围限于提交的材料。
 
 ## 更新与卸载
 
@@ -55,16 +58,20 @@ bash install.sh --uninstall
 
 若已有旧版、修改、额外文件或符号链接，安装器会停止。核对后将原来的 `agy` 目录移到 `skills` 目录之外备份，再运行 `bash install.sh`。卸载不会删除 Google CLI、账号或其他技能。
 
+同一目录同时只允许一个安装或卸载任务。若断电或强制退出后提示安装锁被占用，确认相关任务都已停止，再用 `rmdir` 移除报错中标明的空目录 `.install-agy.lock`。若有未完成的安装，先将残留的 `agy` 目录移出备份。
+
 ## 开发与验证
 
-[技能入口](skills/agy/SKILL.md)和[调用脚本](skills/agy/scripts/consult.sh)位于 `skills/agy/`。已在 macOS 的 Bash 3.2 和 agy 1.6.4 上验证。若 CLI 改变了最终事件的格式，脚本会报告未取得答复。直接从源码调用时若没有 `empty/`，脚本使用系统的 `mktemp`、`rmdir` 管理临时目录。
+[技能入口](skills/agy/SKILL.md)和[调用脚本](skills/agy/scripts/consult.sh)位于 `skills/agy/`。离线测试覆盖 macOS Bash 3.2 和 Linux Bash 5.2，真实调用在 macOS 上使用 agy 1.6.4 验证。直接从源码调用时若没有 `empty/`，脚本使用系统的 `mktemp`、`rmdir` 管理临时目录。
+
+脚本按行解析 CLI 的 JSON 事件，接受字段换序、额外字段和格式空白。只接受 `init`、`step_update` 和最后唯一的 `result`。出现未知事件、重复键、转义键名、超过 64 层的嵌套、无效结果或 CLI 非零退出时，脚本会报错，不返回部分答复。
 
 以下测试使用临时用户目录和模拟 CLI，不要求安装或登录 agy。
 
 ```sh
 bash tests/run.sh
 printf '%s\n' '单机配置文件如何避免写入中断？' | bash skills/agy/scripts/consult.sh ask --dry-run
-printf '%s\n' 'def can_fulfill(stock, quantity):' '    return 0 < quantity < stock' | bash skills/agy/scripts/consult.sh review --dry-run
+printf '%s\n' 'can_fulfill() { (( $2 > 0 && $2 < $1 )); }' | bash skills/agy/scripts/consult.sh review --dry-run
 ```
 
 ## 许可

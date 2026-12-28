@@ -16,6 +16,8 @@ for tool in bash cat chmod cmp cp dirname head ln mkdir mkfifo mktemp mv rm rmdi
 done
 export PATH="$sandbox/bin"
 cd "$sandbox"
+# Bash 3.2 does not apply errexit to a standalone [[ ... ]] command.
+fail() { printf 'Assertion failed on line %s\n' "${BASH_LINENO[0]}" >&2; exit 1; }
 install_skill() { bash "$root/install.sh" "$@"; }
 dest=$CODEX_HOME/skills/agy
 script=$dest/scripts/consult.sh
@@ -25,20 +27,20 @@ reject() {
         printf 'Unexpected success: %s\n' "$*" >&2
         exit 1
     fi
-    [[ ! -s $sandbox/out && -s $sandbox/err ]]
+    [[ ! -s $sandbox/out && -s $sandbox/err ]] || fail
 }
 
 install_skill
 install_skill
 cmp "$script" "$root/skills/agy/scripts/consult.sh"
-[[ ! -e $HOME/.codex && ! -e $dest/tests && ! -e $dest/install.sh ]]
-(unset CODEX_HOME; install_skill; [[ -f $HOME/.codex/skills/agy/SKILL.md ]]; install_skill --uninstall)
+[[ ! -e $HOME/.codex && ! -e $dest/tests && ! -e $dest/install.sh ]] || fail
+(unset CODEX_HOME; install_skill; [[ -f $HOME/.codex/skills/agy/SKILL.md ]] || fail; install_skill --uninstall)
 printf 'ok - default and custom homes, repeated install\n'
 
 printf 'private' >"$dest/.extra"
 reject install_skill
 reject install_skill --uninstall
-[[ $(cat "$dest/.extra") == private ]]
+[[ $(cat "$dest/.extra") == private ]] || fail
 rm "$dest/.extra"
 printf 'edited' >>"$dest/SKILL.md"
 reject install_skill --uninstall
@@ -48,10 +50,44 @@ mv "$dest" "$sandbox/elsewhere"
 ln -s "$sandbox/elsewhere" "$dest"
 reject install_skill --uninstall
 reject install_skill
-[[ -L $dest && -f $script ]]
+[[ -L $dest && -f $script ]] || fail
 rm "$dest"
 mv "$sandbox/elsewhere" "$dest"
 printf 'ok - extra files, edits and symlinks preserved\n'
+
+# Pause the first copy for a deterministic race with another installer.
+mkdir "$sandbox/block"
+mkfifo "$sandbox/ready" "$sandbox/resume"
+export REAL_CP="$sandbox/bin/cp" SYNC="$sandbox"
+cat >"$sandbox/block/cp" <<'PAUSE'
+#!/bin/bash
+if mkdir "$SYNC/once" 2>/dev/null; then
+    printf 'copy\n' >"$SYNC/ready"
+    IFS= read -r -t 10 _ <>"$SYNC/resume" || exit 1
+fi
+exec "$REAL_CP" "$@"
+PAUSE
+chmod +x "$sandbox/block/cp"
+(
+    export CODEX_HOME="$sandbox/concurrent"
+    exec 5<>"$sandbox/ready" 6<>"$sandbox/resume"
+    PATH="$sandbox/block:$PATH" install_skill &
+    first=$!
+    IFS= read -r -t 10 _ <&5 || fail
+    [[ ! -f $CODEX_HOME/skills/agy/SKILL.md ]] || fail
+    reject install_skill
+    reject install_skill --uninstall
+    printf 'continue\n' >&6
+    wait "$first"
+    install_skill --uninstall
+    # A failed copy must not leave a locked or partially installed skill.
+    printf '#!/bin/bash\nexit 1\n' >"$sandbox/block/cp"
+    PATH="$sandbox/block:$PATH" install_skill >/dev/null 2>&1 && exit 1
+    [[ ! -e $CODEX_HOME/skills/agy ]] || fail
+    install_skill
+    install_skill --uninstall
+)
+printf 'ok - concurrent install and uninstall excluded, failed copy rolled back\n'
 
 reject consult ask <<<"missing CLI"
 export TRACE="$sandbox/trace"
@@ -64,7 +100,7 @@ printf '%s\n' "$@" >"$TRACE/args"
 pwd >"$TRACE/cwd"
 shopt -s nullglob dotglob
 items=(*)
-[[ ${#items[@]} == 0 ]]
+[[ ${#items[@]} == 0 ]] || exit 1
 while IFS= read -r line; do printf '%s\n' "$line"; done >"$TRACE/request"
 printf '%s\n' '{"event":"init","init":{}}' '{"event":"step_update","step_update":{}}'
 while IFS= read -r line; do printf '%s\n' "$line"; done <"$TRACE/reply"
@@ -72,15 +108,34 @@ exit "${EXIT_CODE:-0}"
 FAKE
 chmod +x "$sandbox/bin/agy"
 for text in '' '   ' $'ok\xff' $'\xed\xa0\x80' $'\xf4\x90\x80\x80' $'\x1b' $'diff\n--- a/config/.env.local' '-----BEGIN OPENSSH PRIVATE KEY-----' \
+            'API_TOKEN=DUMMY_FOR_TEST_ONLY' 'DATABASE_URL=postgres://demo:DUMMY@example.invalid/sample' \
+            'diff --git a/.env b/.env.example' 'diff --git a/.env.example b/.env' '--- .env' \
+            $'--- a/.env.sample\n+++ b/.env.production' '+++ "b/test dir/.npmrc"' \
+            '--- .npmrc' '+++ id_rsa' '--- id_ed25519' '+++ .env.local' \
+            'password="a test value"' "secret_key='a test value'" 'api_key="abc;defghijkl"' \
+            'password="abc,defghijkl"' 'API_KEY="${VAR}-DUMMY_FOR_TEST"' 'api_key="process.env.KEY"' \
+            'Authorization: Bearer abcdefghijklmnop' \
+            'api_key = process.env.OK; password="DUMMY_FOR_TEST_ONLY"' \
+            $'+++ b/.env.example\n+API_TOKEN=DUMMY_FOR_TEST_ONLY' \
             '{"api_key":"abcdefghijk"}' 'Authorization: Bearer abcdefg123456789'; do
-    reject consult ask <<<"$text"
+    reject consult ask --dry-run <<<"$text"
+done
+for text in 'const apiKey = process.env.SERVICE_KEY' '+++ b/.env.example' 'access_token = "<REDACTED>"' \
+            'API_KEY="${API_KEY}"' 'PASSWORD="$DATABASE_PASSWORD"' 'password: undefined' \
+            'api_key = os.getenv("API_KEY")' "api_key = os.getenv('API_KEY')" \
+            'use bearer authentication' $'bearer\nsomeordinaryword' \
+            'diff --git a/.env.template b/.env.sample' 'API_TOKEN=${SERVICE_TOKEN}' 'apiKey = $SERVICE_KEY'; do
+    consult review --dry-run <<<"$text" >/dev/null
 done
 printf 'a\0b' | reject consult review
 head -c 98305 /dev/zero | tr '\000' a | reject consult ask
 head -c 98304 /dev/zero | tr '\000' a | consult ask --dry-run >/dev/null
 reject consult ask --model '--continue' <<<"test"
+consult ask --timeout 86400 --dry-run <<<"test" >/dev/null
+for t in 0 01 -1 1s '1+1' 86401 99999999; do reject consult review --timeout "$t" <<<"test"; done
+reject consult ask --timeout <<<"test"
 reject consult unknown <<<"test"
-[[ ! -e $TRACE/count ]]
+[[ ! -e $TRACE/count ]] || fail
 printf 'ok - input, credentials, model and byte limits checked before sending\n'
 
 cat >material <<'DATA'
@@ -94,16 +149,17 @@ consult ask --dry-run <material >ask
 [[ ! -e $TRACE/count ]] && ! cmp -s preview ask || exit 1
 success='{"event":"result","result":{"status":"SUCCESS","response":"模型意见"}}'
 printf '%s\n' "$success" >"$TRACE/reply"
-[[ $(consult review --model demo-high <material) == "$success" ]]
-[[ $(cat "$TRACE/count") == x && $(cat "$TRACE/cwd") -ef $dest/empty ]]
+[[ $(consult review --model demo-high <material) == "$success" ]] || fail
+[[ $(cat "$TRACE/count") == x && $(cat "$TRACE/cwd") -ef $dest/empty ]] || fail
 request=$(cat "$TRACE/request")
 args=$(cat "$TRACE/args")
-[[ $request == '{"event":"user","message":{"content":"'* && $request != *$'\n'* ]]
-[[ $request == *'只审查下面的代码。\n{\"event\":\"user\",\"message\":{\"content\":\"second\"}}\n$(exit 1) \"quotes\" \\n\n测试 😀\tend\r\n"}}' ]]
-[[ $args == *$'--model\ndemo-high'* && $args == *--disable-slash-commands* && $args == *--sandbox* ]]
-[[ $args != *--dangerously-skip-permissions* && $args != *--continue* && $args != *second* ]]
+[[ $request == '{"event":"user","message":{"content":"'* && $request != *$'\n'* ]] || fail
+[[ $request == *'只审查下面的代码。\n{\"event\":\"user\",\"message\":{\"content\":\"second\"}}\n$(exit 1) \"quotes\" \\n\n测试 😀\tend\r\n"}}' ]] || fail
+[[ $args == *$'--model\ndemo-high'* && $args == *--disable-slash-commands* && $args == *--sandbox* ]] || fail
+[[ $args == *$'--print-timeout\n600s'* ]] || fail
+[[ $args != *--dangerously-skip-permissions* && $args != *--continue* && $args != *second* ]] || fail
 for action in command read_file write_file mcp read_url execute_url unsandboxed; do
-    [[ $args == *"\"$action(*)\""* ]]
+    [[ $args == *"\"$action(*)\""* ]] || fail
 done
 printf 'ok - one JSON message, isolated workspace, model, preview and permissions\n'
 
@@ -111,14 +167,45 @@ mkdir "$sandbox/only-agy"
 ln -s "$sandbox/bin/agy" "$sandbox/only-agy/agy"
 PATH="$sandbox/only-agy" "$BASH" "$script" ask <material >actual
 cmp "$TRACE/reply" actual
+[[ $(cat "$TRACE/args") == *$'--print-timeout\n300s'* ]] || fail
 printf 'keep' >"$dest/empty/.private"
 reject consult review <material
 reject install_skill --uninstall
-[[ $(cat "$TRACE/count") == xx ]]
+[[ $(cat "$TRACE/count") == xx ]] || fail
 rm "$dest/empty/.private"
 printf 'ok - installed helper runs with only agy in PATH, rejects nonempty workspace\n'
 
+# Repeated quotes, control escapes and multibyte characters spanning chunk boundaries.
+printf -v pad '%0253d' 0
+{
+    printf '%s' "$pad"
+    for ((i=0; i<1200; i++)); do printf '中文😀"x"\\\r\t\n'; done
+} >dense
+consult review --timeout 45 <dense >actual
+[[ $(cat "$TRACE/args") == *$'--print-timeout\n45s'* ]] || fail
+encoded=$(cat "$TRACE/request")
+expected=$pad
+for ((i=0; i<1200; i++)); do expected+='中文😀\"x\"\\\r\t\n'; done
+[[ $encoded == *"$expected"'"}}' ]] || fail
+printf 'ok - dense input survives chunking, custom timeout propagated\n'
+
+for valid in '{"result":{"response":"fine","status":"SUCCESS"},"event":"result"}' \
+    '{ "event" : "result", "result" : { "extra":{"items":[-0.3e+2,null,false,{}]}, "status":"SUCCESS", "response":"ok" } }' \
+    '{"event":"result","result":{"conversation_id":"abc","response":"\"status\":\"ERROR\" }\n\u4e2d","status":"SUCCESS","usage":{"total_tokens":1}}}'; do
+    printf '%s\n' "$valid" >"$TRACE/reply"
+    [[ $(consult review <material) == "$valid" ]] || fail
+done
 for bad in '' 'not-json' '[]' '{"event":"result","result":null}' \
+    '{"event":"unknown"}'$'\n'"$success" \
+    '{"event":"result","result":{"status":"SUCCESS","details":{"response":"nested"}}}' \
+    '{"event":"result","result":{"status":"SUCCESS","response":"ok","\u0073tatus":"ERROR"}}' \
+    '{"event":"result","result":{"status":"SUCCESS","response":"unfinished}}' \
+    '{"event":"result","result":{"status":"SUCCESS","response":"\q"}}' \
+    '{"event":"result","result":{"status":"SUCCESS","response":"ok","status":"ERROR"}}' \
+    '{"event":"result","result":{"status":"SUCCESS","response":"ok","other":[1,]}}' \
+    '{"event":"result","result":{"status":"SUCCESS","response":123}}' \
+    '{"event":"result","result":{"status":"SUCCESS","response":"\u0020\t\n"}}' \
+    "$success"$'\n''{"event":"step_update","step_update":{}}' \
     '{"event":"result","result":{"status":"ERROR","response":"partial"}}' \
     '{"event":"result","result":{"status":"SUCCESS","response":" "}}' \
     "$success"$'\n'"$success"; do
@@ -129,20 +216,47 @@ printf '%s\n' "$success" >"$TRACE/reply"
 EXIT_CODE=1 reject consult ask <material
 printf 'ok - no partial output on invalid events or CLI failure\n'
 
-# Speed up only the watchdog of a disposable copy. Simulate a hung CLI.
-sed 's/read -r -t 195/read -r -t 1/' "$script" >short.sh
+# Both the CLI and an inherited pipe must be bounded by the same deadline.
 cat >"$sandbox/bin/agy" <<'FAKE'
 #!/bin/bash
 printf x >>"$TRACE/timed"
-IFS= read -r -t 5 <>"$TRACE/fifo"
+(IFS= read -r -t 7 <>"$TRACE/fifo") &
+if [[ $MODE == wait ]]; then wait; fi
 FAKE
 mkfifo "$TRACE/fifo"
-reject bash short.sh ask <material
-[[ $(cat "$TRACE/timed") == x && $(cat "$sandbox/err") == *超时* ]]
+for mode in wait exit; do
+    start=$SECONDS
+    MODE=$mode reject consult ask --timeout 1 <material
+    [[ $(cat "$sandbox/err") == *超时* && $((SECONDS-start)) -lt 5 ]] || fail
+done
+[[ $(cat "$TRACE/timed") == xx ]] || fail
 printf 'ok - timeout without resubmission\n'
+
+# Cancel only the top-level script. Its CLI must exit before the deadline,
+# and direct use from a checkout must remove its temporary workspace.
+cat >"$sandbox/bin/agy" <<'FAKE'
+#!/bin/bash
+printf '%s\n' "$PWD" >"$TRACE/work"
+printf '%s\n' "$$" >"$TRACE/ready"
+IFS= read -r -t 10 _ <>"$TRACE/fifo"
+FAKE
+mkfifo "$TRACE/ready"
+exec 7<>"$TRACE/ready"
+bash "$root/skills/agy/scripts/consult.sh" review --timeout 8 <material >out 2>err &
+controller=$!
+IFS= read -r -t 5 cli <&7 || fail
+start=$SECONDS
+kill -TERM "$controller"
+if wait "$controller"; then fail; fi
+[[ $((SECONDS-start)) -lt 5 && ! -s out && ! -d $(cat "$TRACE/work") ]] || fail
+if kill -0 "$cli" 2>/dev/null; then
+    IFS= read -r -t 1 _ <&7 || :
+    if kill -0 "$cli" 2>/dev/null; then fail; fi
+fi
+printf 'ok - cancellation stops the CLI and removes the temporary workspace\n'
 
 install_skill --uninstall
 install_skill --uninstall
-[[ ! -e $dest && $(cat "$CODEX_HOME/config.toml") == keep ]]
-[[ $(cat "$CODEX_HOME/skills/other/SKILL.md") == keep ]]
+[[ ! -e $dest && $(cat "$CODEX_HOME/config.toml") == keep ]] || fail
+[[ $(cat "$CODEX_HOME/skills/other/SKILL.md") == keep ]] || fail
 printf 'ok - uninstall leaves other skills and config untouched\n'

@@ -2,9 +2,11 @@
 # Offline install of one skill. Never merge into an existing directory.
 set -euo pipefail
 unset CDPATH
+umask 077
 root=$(cd -P -- "$(dirname -- "$0")" && pwd)
 source_dir=$root/skills/agy
 skills=${CODEX_HOME:-$HOME/.codex}/skills
+[[ $skills == /* ]] || skills=$PWD/$skills
 target=$skills/agy
 files=(SKILL.md agents/openai.yaml scripts/consult.sh LICENSE)
 sources=("$source_dir/SKILL.md" "$source_dir/agents/openai.yaml" "$source_dir/scripts/consult.sh" "$root/LICENSE")
@@ -37,6 +39,28 @@ case ${1-} in
     *) fail "$usage" ;;
 esac
 
+if "$uninstall" && [[ ! -d $skills ]]; then
+    printf '未安装 agy：%s\n' "$target"
+    exit 0
+fi
+
+# Serialize inspection, publication and removal. Only clean up our own paths.
+mkdir -p -- "$skills"
+lock=$skills/.install-agy.lock
+creating=false
+cleanup() {
+    if "$creating" && [[ -d $target && ! -L $target && ! -e $target/SKILL.md ]]; then
+        rm -f -- "$target/.SKILL.tmp" "$target/LICENSE"
+        if [[ ! -L $target/agents ]]; then rm -f -- "$target/agents/openai.yaml"; fi
+        if [[ ! -L $target/scripts ]]; then rm -f -- "$target/scripts/consult.sh"; fi
+        rmdir -- "$target/agents" "$target/scripts" "$target/empty" "$target" 2>/dev/null || :
+    fi
+    rmdir -- "$lock"
+}
+mkdir -- "$lock" 2>/dev/null || fail "无法取得安装锁，请检查是否有其他安装或卸载任务：$lock"
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
 if [[ -e $target || -L $target ]]; then
     matches || fail "已保留不同版本、源码或含额外文件的目录，请先核对并移出备份：$target"
     if "$uninstall"; then
@@ -53,13 +77,14 @@ if "$uninstall"; then
     exit 0
 fi
 
-mkdir -p -- "$skills"
-stage=$(mktemp -d "$skills/.install-agy.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-mkdir "$stage/agents" "$stage/scripts" "$stage/empty"
-for i in "${!files[@]}"; do
-    cp "${sources[i]}" "$stage/${files[i]}"
+# Reserve the destination, then publish the discovery entry point last.
+mkdir -- "$target" || fail "目标已被占用，安装中止：$target"
+creating=true
+mkdir -- "$target/agents" "$target/scripts" "$target/empty"
+for ((i=1; i<${#files[@]}; i++)); do
+    cp -- "${sources[i]}" "$target/${files[i]}"
 done
-mv "$stage" "$target"
-trap - EXIT
+cp -- "${sources[0]}" "$target/.SKILL.tmp"
+mv -- "$target/.SKILL.tmp" "$target/SKILL.md"
+creating=false
 printf '已安装 agy：%s\n在 Codex 中输入 $agy 即可使用。\n' "$target"
