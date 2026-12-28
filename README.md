@@ -1,6 +1,6 @@
-# agy · 在 Codex 里问 Antigravity
+# codex-agy-collab
 
-让 Antigravity 独立评估技术方案或审查代码，再由 Codex 核对证据，把结论带回当前对话。
+在 Codex 里用 `$agy` 请 Antigravity 独立评估技术方案或审查代码，再由 Codex 核对证据，把结论带回当前对话。技能用纯 Bash 实现，无需 Python、Node.js 或 jq。
 
 > 问问 agy，这两种缓存方案怎么选？如果你们意见不同，告诉我原因。
 
@@ -10,13 +10,21 @@
 
 准备好 Codex、Bash 3.2+ 和已登录的 [Google Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)。每个人使用自己的账号和额度。安装后的咨询、审查和预览用 Bash 内建功能处理数据，唯一调用的外部程序是 `agy`。
 
-下载并解压仓库 ZIP，或克隆仓库。在包含 `install.sh` 的目录执行以下命令。
+**从 ZIP 安装**　解压分享包 `codex-agy-collab.zip`，或从 [GitHub 仓库](https://github.com/HongminHan/codex-agy-collab) 的 **Code → Download ZIP** 下载源码并解压。在包含 `install.sh` 的目录执行以下命令。
 
 ```sh
 bash install.sh
 ```
 
 也可以用 Codex 打开解压后的文件夹，直接说「请检查并运行 install.sh，只安装本仓库的 agy 技能」。
+
+**从 Git 安装**　已配置 GitHub SSH 的用户可以直接克隆并安装。
+
+```sh
+git clone git@github.com:HongminHan/codex-agy-collab.git
+cd codex-agy-collab
+bash install.sh
+```
 
 安装和卸载使用 macOS 或 Linux 常见的文件命令，全程离线。安装器只把技能说明、界面信息、调用脚本和许可证复制到 `~/.codex/skills/agy/`，并在其中创建空工作目录 `empty/`。设置了 `CODEX_HOME` 时使用该目录下的 `skills/agy/`。安装器不会下载 CLI、安装其他技能、改写配置或覆盖同名的不同版本。
 
@@ -72,6 +80,15 @@ bash install.sh --uninstall
 bash tests/run.sh
 printf '%s\n' '单机配置文件如何避免写入中断？' | bash skills/agy/scripts/consult.sh ask --dry-run
 printf '%s\n' 'can_fulfill() { (( $2 > 0 && $2 < $1 )); }' | bash skills/agy/scripts/consult.sh review --dry-run
+```
+
+## 生成分享包
+
+在仓库根目录运行以下命令，从当前提交生成 `dist/codex-agy-collab.zip`。解压后的顶层目录为 `codex-agy-collab/`，不包含 Git 历史和未提交的改动。
+
+```sh
+mkdir -p dist
+git archive --format=zip --prefix=codex-agy-collab/ -o dist/codex-agy-collab.zip HEAD
 ```
 
 ## 许可
