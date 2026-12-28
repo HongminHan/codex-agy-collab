@@ -19,7 +19,7 @@ bash "${CODEX_HOME:-$HOME/.codex}/skills/grok/scripts/consult.sh" visual --dry-r
 QUESTION
 ```
 
-此入口使用 Node.js 20+ 和本机 CLI 的 ACP v1，默认使用当前模型，支持 --timeout 秒（默认 300）。保留隔离空目录与沙箱，拒绝工具、权限和读写请求。图片按 F01 起编号，文件路径不进入提问。仅在脚本退出码为零，provider 为 grok、stopReason 为 end_turn、images 顺序及摘要匹配、answer 是非空字符串后解读 answer。中途失败不重发、不切模型。不能仅凭协议成功判定识图，需用未提示的画面文字、位置和遮挡交叉验证。多方盲审给各方相同图片和问题，独立收齐后再比对。静帧不能证明动态体验、时长或性能。
+仅看图需要 Node.js 20+。macOS 优先使用 ChatGPT 桌面版内置的 Node.js，缺失或版本过低时使用 PATH 中的 node。此入口使用本机 CLI 的 ACP v1，默认使用当前模型，支持 --timeout 秒（默认 300）。保留隔离空目录与沙箱，拒绝工具、权限和读写请求。图片按 F01 起编号，文件路径不进入提问。仅在脚本退出码为零，provider 为 grok、stopReason 为 end_turn、images 顺序及摘要匹配、answer 是非空字符串后解读 answer。中途失败不重发、不切模型。不能仅凭协议成功判定识图，需用未提示的画面文字、位置和遮挡交叉验证。多方盲审给各方相同图片和问题，独立收齐后再比对。静帧不能证明动态体验、时长或性能。
 
 下文的参数、调用及结果格式适用于文本 ask 和 review。
 

@@ -126,8 +126,20 @@ read_material() {
 read_material
 if "$visual"; then
     (( ${#images[@]} > 0 )) || fail "$usage"
-    node_bin=$(type -P node) || fail '视觉审查需要 Node.js 20+。'
-    [[ $node_bin == /* ]] || fail '请使用绝对路径配置 Node.js。'
+    # Probe locally before giving the adapter any data. Never retry a sent request.
+    usable_node() {
+        local version
+        [[ $1 == /* && -f $1 && -x $1 ]] &&
+            version=$("$1" --version </dev/null 2>/dev/null) &&
+            [[ $version =~ ^v([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 20 ))
+    }
+    node_bin=/Applications/ChatGPT.app/Contents/Resources/node
+    if [[ $OSTYPE != darwin* ]] || ! usable_node "$node_bin"; then
+        if ! node_bin=$(type -P node) || ! usable_node "$node_bin"; then
+            printf '%s\n' '视觉审查需要 Node.js 20+，请检查 ChatGPT 桌面版或 PATH 中的 node。' >&2
+            exit 1
+        fi
+    fi
     # Resolve the shared adapter before switching to a private directory.
     runtime_dir=$(cd -P -- "${BASH_SOURCE[0]%/*}" && pwd)
     vision=("$node_bin" "$runtime_dir/vision.mjs" "$provider" "$timeout")

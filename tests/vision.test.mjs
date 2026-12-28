@@ -71,9 +71,9 @@ for (const app of ['agy', 'grok'])
       TMPDIR: dir,
       PATH: dirname(process.execPath) + ':/bin:/usr/bin',
     }
-    const run = (args, input = '独立审图', scenario = 'ok') => {
+    const run = (args, input = '独立审图', scenario = 'ok', overrides = {}) => {
       const result = spawnSync('/bin/bash', args, {
-        env: { ...env, SCENARIO: scenario },
+        env: { ...env, SCENARIO: scenario, ...overrides },
         cwd: dir,
         input,
         encoding: 'utf8',
@@ -107,6 +107,28 @@ for (const app of ['agy', 'grok'])
     const args = ['visual', '--image', name, '--image', join(dir, '2.jpg')]
     const preview = parse(run([src, ...args, '--dry-run']))
     assert.deepEqual(preview, parse(run([bin, ...args, '--dry-run'])))
+    // With no desktop runtime, PATH must provide a working Node.js 20+.
+    const dry = [bin, ...args, '--dry-run']
+    const linux = { OSTYPE: 'linux-gnu' }
+    assert.deepEqual(parse(run(dry, undefined, 'ok', linux)), preview)
+    const isolated = { PATH: dir }
+    reject(run(dry, undefined, 'ok', { ...linux, ...isolated }))
+    const probe = join(dir, 'node')
+    writeFileSync(probe, '#!/bin/bash\necho used > "$TRACE"\necho v18.0.0\n', { mode: 0o700 })
+    const old = run(dry, undefined, 'ok', { ...linux, ...isolated })
+    reject(old)
+    assert.match(old.stderr, /Node\.js 20\+/)
+    assert.ok(existsSync(trace))
+    rmSync(trace)
+    // When installed, exercise the real desktop binary with an unusable node on PATH.
+    const desktop = '/Applications/ChatGPT.app/Contents/Resources/node'
+    if (process.platform === 'darwin' && existsSync(desktop)) {
+      const version = spawnSync(desktop, ['--version'], { encoding: 'utf8' })
+      if (version.status === 0 && parseInt(version.stdout.slice(1), 10) >= 20) {
+        assert.deepEqual(parse(run(dry, undefined, 'ok', isolated)), preview)
+        assert.equal(existsSync(trace), false)
+      }
+    }
     assert.equal(preview.preview, true)
     assert.deepEqual(
       preview.images.map((i) => i.mimeType),

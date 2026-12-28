@@ -1,6 +1,6 @@
 # codex-agy-collab
 
-在 Codex 里用 `$agy` 请 Antigravity 提供第二意见，或用 `$grok` 请 Grok Build 审查代码。两者都能评估方案和审查代码，由 Codex 核对证据并解释分歧。两个技能相互独立，按需安装。文本咨询和代码审查使用纯 Bash。可选的看图功能需要 Node.js 20+，无需安装 npm 包。
+在 Codex 里用 `$agy` 请 Antigravity 提供第二意见，或用 `$grok` 请 Grok Build 审查代码。两者都能评估方案和审查代码，由 Codex 核对证据并解释分歧。两个技能相互独立，按需安装。文本咨询和代码审查使用纯 Bash。macOS 看图优先使用 ChatGPT 桌面版内置的 Node.js，版本满足要求时无需单独安装 Node.js。
 
 > 问问 agy，这两种缓存方案怎么选？如果你们意见不同，告诉我原因。
 
@@ -57,6 +57,8 @@ bash install.sh grok
 咨询默认等待 300 秒，代码审查默认等待 600 秒。需要更长时间时可以说「让 agy 审查，超时设为 900 秒」，对应脚本参数 `review --timeout 900`。可选 1 至 86400 的整数秒，从启动 CLI 开始计时。超时或收到中断信号时，脚本会终止本次调用的本地进程组，不自动重发。已发出的请求仍可能消耗额度。
 
 ## 图片审查
+
+仅图片审查需要 Node.js 20+，无需安装 npm 包。macOS 会先检查 `/Applications/ChatGPT.app/Contents/Resources/node`。这是应用内部路径，更新后可能变化。该路径不可用、版本过低或在其他系统上运行时，脚本使用 `PATH` 中的 `node`。仅在启动前选择运行时，调用失败后不会自动重发图片。
 
 > 让 agy 和 Grok 各自盲审这两张截图，先指出能核对的画面细节，再评价信息层次。不要改代码。
 
