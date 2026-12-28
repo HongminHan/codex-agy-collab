@@ -1,12 +1,27 @@
 ---
 name: agy
 license: MIT
-description: 通过本机 Antigravity CLI 获取独立意见，由 Codex 核验。适用于“问问 agy”“让 agy 审查代码”“拿不准就问 agy”“请 Antigravity 评估方案”等请求。普通开发、审查或讨论 CLI 配置时不自动外发。
+description: 支持经授权的单图、多图盲审和界面视觉审查。通过本机 Antigravity CLI 获取独立意见，由 Codex 核验。适用于“问问 agy”“让 agy 审查代码”“拿不准就问 agy”“请 Antigravity 评估方案”等请求。普通开发、审查或讨论 CLI 配置时不自动外发。
 ---
 
 # agy 第二意见
 
 用户说“agy”或“Antigravity”时均指同一服务。仅在用户要求咨询、审查或已授权本任务按需调用时发送。请求会发给外部模型并使用账号额度。按用户指定的范围执行，已有授权无需重复询问。
+
+## 视觉审查
+
+仅在用户授权向 agy 发送待审图片时使用。先逐张检查画面、来源和元数据，排除个人信息、账号、密钥、敏感路径或不应外发的内容。截图原始字节会发给外部服务，可能消耗额度或保留会话。只收明确列出的本地 PNG 或 JPEG 普通文件，每张最多 4 MiB，每次 1 到 16 张、合计最多 12 MiB。先用 --dry-run 核对问题、顺序、文件大小和摘要。确认材料后去掉 --dry-run，使用同一命令发送。
+
+```bash
+bash "${CODEX_HOME:-$HOME/.codex}/skills/agy/scripts/consult.sh" visual --dry-run \
+  --image /path/one.jpg --image /path/two.png <<'QUESTION'
+请按 F01、F02 顺序描述画面，标出影响阅读的遮挡和具体位置。看不清就说明。
+QUESTION
+```
+
+此入口使用 Node.js 20+ 和本机 CLI 的 ACP v1，默认使用当前模型，支持 --timeout 秒（默认 300）。保留隔离空目录与沙箱，拒绝工具、权限和读写请求。图片按 F01 起编号，文件路径不进入提问。仅在脚本退出码为零，provider 为 agy、stopReason 为 end_turn、images 顺序及摘要匹配、answer 是非空字符串后解读 answer。中途失败不重发、不切模型。不能仅凭协议成功判定识图，需用未提示的画面文字、位置和遮挡交叉验证。多方盲审给各方相同图片和问题，独立收齐后再比对。静帧不能证明动态体验、时长或性能。
+
+下文的参数、调用及结果格式适用于文本 ask 和 review。
 
 ## 准备材料
 

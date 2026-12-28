@@ -21,9 +21,9 @@ source_dir=$root/skills/$name
 skills=${CODEX_HOME:-$HOME/.codex}/skills
 [[ $skills == /* ]] || skills=$PWD/$skills
 target=$skills/$name
-files=(SKILL.md agents/openai.yaml scripts/consult.sh scripts/consult-common.sh LICENSE)
+files=(SKILL.md agents/openai.yaml scripts/consult.sh scripts/consult-common.sh scripts/vision.mjs LICENSE)
 sources=("$source_dir/SKILL.md" "$source_dir/agents/openai.yaml" "$source_dir/scripts/consult.sh"
-         "$root/scripts/consult-common.sh" "$root/LICENSE")
+         "$root/scripts/consult-common.sh" "$root/scripts/vision.mjs" "$root/LICENSE")
 
 matches() {
     [[ -d $target && ! -L $target && ! $target -ef $source_dir ]] || return 1
@@ -56,7 +56,7 @@ cleanup() {
         rm -f -- "$target/.SKILL.tmp" "$target/LICENSE"
         if [[ ! -L $target/agents ]]; then rm -f -- "$target/agents/openai.yaml"; fi
         if [[ ! -L $target/scripts ]]; then
-            rm -f -- "$target/scripts/consult.sh" "$target/scripts/consult-common.sh"
+            rm -f -- "$target/scripts/consult.sh" "$target/scripts/consult-common.sh" "$target/scripts/vision.mjs"
         fi
         rmdir -- "$target/agents" "$target/scripts" "$target/empty" "$target" 2>/dev/null || :
     fi

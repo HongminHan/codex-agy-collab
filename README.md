@@ -1,6 +1,6 @@
 # codex-agy-collab
 
-在 Codex 里用 `$agy` 请 Antigravity 提供第二意见，或用 `$grok` 请 Grok Build 审查代码。两者都能评估方案和审查代码，由 Codex 核对证据并解释分歧。两个技能相互独立，按需安装。纯 Bash 实现，无需 Python、Node.js 或 jq。
+在 Codex 里用 `$agy` 请 Antigravity 提供第二意见，或用 `$grok` 请 Grok Build 审查代码。两者都能评估方案和审查代码，由 Codex 核对证据并解释分歧。两个技能相互独立，按需安装。文本咨询和代码审查使用纯 Bash。可选的看图功能需要 Node.js 20+，无需安装 npm 包。
 
 > 问问 agy，这两种缓存方案怎么选？如果你们意见不同，告诉我原因。
 
@@ -56,15 +56,32 @@ bash install.sh grok
 
 咨询默认等待 300 秒，代码审查默认等待 600 秒。需要更长时间时可以说「让 agy 审查，超时设为 900 秒」，对应脚本参数 `review --timeout 900`。可选 1 至 86400 的整数秒，从启动 CLI 开始计时。超时或收到中断信号时，脚本会终止本次调用的本地进程组，不自动重发。已发出的请求仍可能消耗额度。
 
+## 图片审查
+
+> 让 agy 和 Grok 各自盲审这两张截图，先指出能核对的画面细节，再评价信息层次。不要改代码。
+
+仅向用户指定的服务发送获准图片。先检查画面、EXIF 等元数据和问题，再预览。下面的命令不会启动 CLI。按实际路径替换文件名，核对无误后移除 `--dry-run` 即可发送。将 `agy` 换成 `grok` 可单独使用 Grok。
+
+```bash
+bash "${CODEX_HOME:-$HOME/.codex}/skills/agy/scripts/consult.sh" visual --dry-run \
+  --image ./desktop.jpg --image ./mobile.png <<'QUESTION'
+分别描述 F01、F02 中的按钮文字，标出小屏上容易误读的位置。
+QUESTION
+```
+
+- 只接收明确列出的 1 至 16 张本地 PNG、JPEG 普通文件，每张最多 4 MiB，合计最多 12 MiB。脚本检查文件特征，不扫描或清除图片中的隐私信息。
+- 预览显示问题、图片编号、类型、字节数与 SHA-256。真实调用通过 ACP v1 标准输入传递原始图片和问题，不在提示中附加本地路径。每次用新会话，要求 CLI 声明图片能力，使用当前模型，默认超时 300 秒。
+- 只有退出码为零、`stopReason` 为 `end_turn` 且 `answer` 非空才采纳答复。用 `images` 核对顺序和摘要。能力声明不保证识别准确，先核对未在提示中给出的文字、数值或遮挡关系。
+
 ## 发送范围
 
 每次真实调用会把选中的材料提交给指定服务。要求交叉审查时，两家都会收到材料并各自消耗额度。发送前检查项目的外发要求，去掉凭据、个人数据和无关代码。可以先要求 Codex 用 `--dry-run` 展示将要发送的内容。
 
-- 脚本只接收标准输入中的 UTF-8 文本，单次最多 96 KiB。它不会主动收集整个仓库或聊天记录。
+- 问题和代码以 UTF-8 文本从标准输入传入，单次最多 96 KiB。只有 `visual` 会附加指定图片。它不会主动收集整个仓库或聊天记录。
 - 脚本会检查常见凭据赋值、带密码的连接串和敏感文件名。可以提交 `.env.example`、`.env.sample` 和 `.env.template` 的变更，文件内容仍会检查。请在发送前自行核对，过滤规则可能漏报或误报。
 - 每次调用都从独立空目录启动新会话，通过标准输入发送材料。CLI 仍使用本机账号、配置和会话存储，请留意全局技能、插件及钩子。脚本对模型工具的限制不能替代外发前的检查。
-- Antigravity 使用[非交互会话](https://antigravity.google/docs/cli/headless/)和[会话权限规则](https://antigravity.google/docs/permissions/?tab=cli)，拒绝模型工具读写文件、执行命令、访问 URL 或调用 MCP。
-- Grok Build 使用[单次调用](https://docs.grok.com/build/cli/headless-scripting)，开启沙箱，禁用跨会话记忆、子代理和网页搜索，并通过[权限规则](https://docs.grok.com/build/features/permissions)拒绝常用文件、命令、网络和 MCP 工具。CLI 仍可能保存本次会话。
+- 文本模式的 Antigravity 使用[非交互会话](https://antigravity.google/docs/cli/headless/)和[会话权限规则](https://antigravity.google/docs/permissions/?tab=cli)，拒绝模型工具读写文件、执行命令、访问 URL 或调用 MCP。
+- 文本模式的 Grok Build 使用[单次调用](https://docs.grok.com/build/cli/headless-scripting)，开启沙箱，禁用跨会话记忆、子代理和网页搜索，并通过[权限规则](https://docs.grok.com/build/features/permissions)拒绝常用文件、命令、网络和 MCP 工具。CLI 仍可能保存本次会话。
 
 ## 更新与卸载
 
@@ -81,14 +98,15 @@ bash install.sh grok
 
 ## 开发与验证
 
-[agy](skills/agy/SKILL.md) 和 [grok](skills/grok/SKILL.md) 各有独立的 CLI 参数和结果校验逻辑，共用[输入检查、超时控制和 JSON 解析](scripts/consult-common.sh)。安装后只调用 Bash 内建命令和所选 CLI。直接从源码运行时若没有 `empty/`，脚本使用系统的 `mktemp`、`rmdir` 管理临时目录。
+[agy](skills/agy/SKILL.md) 和 [grok](skills/grok/SKILL.md) 各有独立的 CLI 参数和结果校验逻辑，共用[输入检查、超时控制和 JSON 解析](scripts/consult-common.sh)。安装后文本模式只调用 Bash 内建命令和所选 CLI。图片模式共用 [ACP 适配器](scripts/vision.mjs)。直接从源码运行时若没有 `empty/`，脚本使用系统的 `mktemp`、`rmdir` 管理临时目录。
 
-脚本只返回唯一且成功的最终 JSON 事件。Antigravity 的答复在 `result.response`，Grok Build 的答复在 `result`。未知事件、重复键、转义键名、超过 64 层的嵌套、无效结果或 CLI 非零退出都会报错，不返回中间内容。
+文本模式只返回唯一且成功的最终 JSON 事件。Antigravity 的答复在 `result.response`，Grok Build 的答复在 `result`。未知事件、重复键、转义键名、超过 64 层的嵌套、无效结果或 CLI 非零退出都会报错，不返回中间内容。
 
 离线测试覆盖 macOS Bash 3.2 和 Linux Bash 5.2。真实调用已在 macOS 上使用 agy 1.6.4 和 grok 1.0.116 验证。以下命令无需安装或登录任何 CLI。
 
 ```sh
 bash tests/run.sh
+node --test tests/vision.test.mjs  # 可选，使用模拟 CLI 完成离线图片测试
 printf '%s\n' '单机配置文件如何避免写入中断？' | bash skills/agy/scripts/consult.sh ask --dry-run
 printf '%s\n' 'can_fulfill() { (( $2 > 0 && $2 < $1 )); }' | bash skills/grok/scripts/consult.sh review --dry-run
 ```

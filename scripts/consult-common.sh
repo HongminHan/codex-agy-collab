@@ -1,11 +1,15 @@
-# Sourced by the selected skill. All runtime helpers use Bash 3.2 builtins.
+# Sourced by the selected skill. Text mode only requires Bash 3.2 and the CLI.
 set -euo pipefail
 unset CDPATH body prompt message
 umask 077
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage='用法：bash consult.sh ask|review [--model ID] [--timeout 秒] [--dry-run] < 材料'
+usage+=$'\n用法：bash consult.sh visual --image 图片 [--image 图片...] [--timeout 秒] [--dry-run] < 问题'
+visual=false
+images=()
 case ${1-} in
+    visual) visual=true; timeout=300; task= ;;
     ask) timeout=300; task='请独立评估下面的决策。先给建议，再指出关键依据、最强反例和会改变结论的条件。证据不足时明确缺少什么，给出成本最低的验证方法。' ;;
     review) timeout=600; task='请独立审查下面的代码或补丁，优先找能触发的错误、安全问题、回归和遗漏的边界测试。按严重程度列出问题，说明位置、触发输入、实际影响和最小修复或测试。有足够依据时才引用文件和行号。区分确定的问题和待核实的假设。没有明确问题就直说，并指出审查范围的限制。' ;;
     --help|-h) printf '%s\n' "$usage"; exit 0 ;;
@@ -21,7 +25,12 @@ while (( $# )); do
             [[ ${2-} =~ ^[1-9][0-9]{0,4}$ ]] && (( $2 <= 86400 )) || fail '超时应为 1 至 86400 的整数秒。'
             timeout=$2
             shift ;;
+        --image)
+            [[ $visual == true && -n ${2-} && ${#images[@]} -lt 16 ]] || fail "$usage"
+            if [[ $2 == /* ]]; then images+=("$2"); else images+=("$PWD/$2"); fi
+            shift ;;
         --model)
+            [[ $visual == false ]] || fail '视觉审查使用当前模型。'
             [[ ${2-} =~ ^[a-zA-Z0-9][a-zA-Z0-9_./:-]*$ ]] || fail "请提供 $provider models 中的模型 ID。"
             model=$2
             shift ;;
@@ -115,6 +124,17 @@ read_material() {
 }
 
 read_material
+if "$visual"; then
+    (( ${#images[@]} > 0 )) || fail "$usage"
+    node_bin=$(type -P node) || fail '视觉审查需要 Node.js 20+。'
+    [[ $node_bin == /* ]] || fail '请使用绝对路径配置 Node.js。'
+    # Resolve the shared adapter before switching to a private directory.
+    runtime_dir=$(cd -P -- "${BASH_SOURCE[0]%/*}" && pwd)
+    vision=("$node_bin" "$runtime_dir/vision.mjs" "$provider" "$timeout")
+    if "$preview"; then
+        exec "${vision[@]}" --dry-run "${images[@]}" <<<"$body"
+    fi
+fi
 prompt=$intro$'\n'$task$'\n\n以下是本次材料：\n'$body
 if "$preview"; then
     printf '%s\n' "$prompt"
@@ -127,7 +147,7 @@ if [[ ! -f $cli || ! -x $cli ]]; then
     cli=$(type -P "$provider") || fail "未找到 $service CLI，请安装后运行 $provider models。"
 fi
 [[ $cli == /* ]] || fail "请通过绝对路径配置 $provider 所在的 PATH 目录。"
-prepare_request
+if ! "$visual"; then prepare_request; fi
 if [[ -n $model ]]; then args+=(--model "$model"); fi
 
 # The installer reserves an empty working directory. Direct source checkouts
@@ -146,6 +166,24 @@ fi
     [[ ${#entries[@]} == 0 ]]
 ) || fail '工作目录非空，未发送。'
 cd -P -- "$work"
+
+if "$visual"; then
+    # Keep the EXIT trap in this shell. The adapter stops its own CLI group.
+    stopping=false
+    trap 'stopping=true' HUP INT TERM
+    "${vision[@]}" "$cli" "${images[@]}" <<<"$body" &
+    child=$!
+    stop_visual() {
+        trap '' HUP INT TERM
+        kill -TERM "$child" 2>/dev/null || :
+        wait "$child" 2>/dev/null || :
+        exit 1
+    }
+    trap stop_visual HUP INT TERM
+    if "$stopping"; then stop_visual; fi
+    wait "$child"
+    exit 0
+fi
 
 # Remember a signal even if Bash has forked but has not assigned $! yet.
 stop_group() {
