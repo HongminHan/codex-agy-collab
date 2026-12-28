@@ -16,17 +16,19 @@ description: 通过本机 Antigravity CLI 获取独立意见，由 Codex 核验�
 
 ## 调用
 
-从当前 `SKILL.md` 所在目录定位 [scripts/consult.py](scripts/consult.py)，从标准输入传入已检查的 UTF-8 文本。以下是用户级安装后在 Bash 或 Zsh 中的示例。用带引号的 here-document 防止 shell 展开代码，选用不会与材料中任何一行重复的结束标记。
+从当前 `SKILL.md` 所在目录定位 [scripts/consult.sh](scripts/consult.sh)，使用 Bash 从标准输入传入已检查的 UTF-8 文本。以下是用户级安装后在 Bash 或 Zsh 中的示例。用带引号的 here-document 防止 shell 展开代码，选用不会与材料中任何一行重复的结束标记。
 
 ```sh
-python3 "${CODEX_HOME:-$HOME/.codex}/skills/agy/scripts/consult.py" ask <<'AGY_INPUT'
+bash "${CODEX_HOME:-$HOME/.codex}/skills/agy/scripts/consult.sh" ask <<'AGY_INPUT'
 单机离线工具需保存约 200 条记录，单进程写，偶尔按日期查询。JSON 文件和 SQLite 各有哪些故障风险？建议怎么选？
 AGY_INPUT
 ```
 
 审查时将 `ask` 换成 `review`。可加 `--dry-run` 本地检查提示词。上限 96 KiB，超限应精简材料或按逻辑拆分并说明覆盖范围。默认沿用 CLI 模型，指定模型时用 `agy models` 核对 ID 后加 `--model ID`。不要在失败后擅自换模型。
 
-每次调用用一个新会话。在受限环境中，真实调用需要联网和 CLI 访问本机登录状态。保留脚本的临时目录与权限限制。若缺少 CLI 或登录失效，说明具体阻塞，可用 `agy models` 排查，必要时由用户运行 `agy login`。超时或无有效返回时说明未取得意见，不把本地分析冒充为模型结果。
+每次调用用一个新会话。在受限环境中，真实调用需要联网和 CLI 访问本机登录状态。保留脚本的空工作目录与权限限制。若缺少 CLI 或登录失效，说明具体阻塞，可用 `agy models` 排查，必要时由用户运行 `agy login`。
+
+真实调用会返回一行 JSON。仅在退出码为零、事件为 `result`、`result.status` 为 `SUCCESS` 且 `result.response` 是非空字符串时，读取其中的意见。直接解读该字段，不需要外部解析器。超时、格式错误或结果不完整时说明未取得有效意见，不把本地分析冒充为模型结果。
 
 ## 核验与反馈
 

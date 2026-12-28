@@ -8,17 +8,19 @@
 
 ## 只安装 agy
 
-准备好 Codex、Python 3.9+ 和已登录的 [Google Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)。运行 `agy models` 检查账号可用的模型，未登录时运行 `agy login`。每个人使用自己的账号和额度。
+准备好 Codex、Bash 3.2+ 和已登录的 [Google Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)。每个人使用自己的账号和额度。安装后的咨询、审查和预览用 Bash 内建功能处理数据，唯一调用的外部程序是 `agy`。
 
-下载并解压仓库 ZIP，或克隆仓库。在包含 `install.py` 的目录执行以下命令。
+下载并解压仓库 ZIP，或克隆仓库。在包含 `install.sh` 的目录执行以下命令。
 
 ```sh
-python3 install.py
+bash install.sh
 ```
 
-也可以用 Codex 打开解压后的文件夹，直接说「请检查 install.py，运行它，只安装本仓库的 agy 技能」。
+也可以用 Codex 打开解压后的文件夹，直接说「请检查并运行 install.sh，只安装本仓库的 agy 技能」。
 
-安装全程离线，只把技能说明、界面信息、调用脚本和许可证复制到 `~/.codex/skills/agy/`。设置了 `CODEX_HOME` 时使用该目录下的 `skills/agy/`。安装器不会下载 CLI、安装其他技能、改写配置或覆盖同名的不同版本。运行脚本只依赖 Python 标准库。
+安装和卸载使用 macOS 或 Linux 常见的文件命令，全程离线。安装器只把技能说明、界面信息、调用脚本和许可证复制到 `~/.codex/skills/agy/`，并在其中创建空工作目录 `empty/`。设置了 `CODEX_HOME` 时使用该目录下的 `skills/agy/`。安装器不会下载 CLI、安装其他技能、改写配置或覆盖同名的不同版本。
+
+真实调用前运行 `agy models` 确认模型可用，未登录时运行 `agy login`。
 
 在 Codex 的新对话中输入 `$agy`。如果尚未显示，重启 Codex 后再试。第一次可以先用这句话检查安装，不消耗模型额度。
 
@@ -40,27 +42,29 @@ python3 install.py
 每次真实调用会把选中的材料提交给 Antigravity。发送前检查项目的外发要求，去掉凭据、个人数据和无关代码。脚本只拦截部分常见敏感模式。可以先要求 Codex 用 `--dry-run` 展示将要发送的内容。
 
 - 脚本只接收标准输入中的 UTF-8 文本，单次最多 96 KiB。它不会主动收集整个仓库或聊天记录。
-- 每次在空临时目录启动独立的 [CLI 会话](https://antigravity.google/docs/cli/headless/)，用[会话权限规则](https://antigravity.google/docs/permissions/?tab=cli)拒绝模型工具读写文件、执行命令、访问 URL 或调用 MCP。CLI 自身仍使用本机账号、配置与会话存储。
-- 只有成功的最终答复会作为意见返回。超时不自动重发。审查将受所选材料限制，关键发现仍需本地验证。
+- 每次在独立于项目的空目录启动新的 [CLI 会话](https://antigravity.google/docs/cli/headless/)，用[会话权限规则](https://antigravity.google/docs/permissions/?tab=cli)拒绝模型工具读写文件、执行命令、访问 URL 或调用 MCP。CLI 自身仍使用本机账号、配置与会话存储。
+- 脚本通过标准输入发送单条消息，保留成功的最终 JSON 事件。Codex 从 `result.response` 读取意见并核验。超时不自动重发。审查将受所选材料限制。
 
 ## 更新与卸载
 
-重复运行安装命令会保留相同版本。通过 `install.py` 安装后，用原安装包运行以下命令可卸载该版本，更新时再从新版本运行安装命令。
+重复运行安装命令会保留相同版本。通过 `install.sh` 安装后，用原安装包运行以下命令可卸载该版本，更新时再从新版本运行安装命令。
 
 ```sh
-python3 install.py --uninstall
+bash install.sh --uninstall
 ```
 
-若目录包含修改、额外文件或符号链接，安装器会停止。先核对内容并将需要保留的目录移到技能目录之外，再安装新版本。卸载不会删除 Google CLI、账号或其他技能。
+若已有旧版、修改、额外文件或符号链接，安装器会停止。核对后将原来的 `agy` 目录移到 `skills` 目录之外备份，再运行 `bash install.sh`。卸载不会删除 Google CLI、账号或其他技能。
 
 ## 开发与验证
 
-[技能入口](skills/agy/SKILL.md)和[调用脚本](skills/agy/scripts/consult.py)位于 `skills/agy/`。本项目使用 macOS 和 agy 1.6.4 做过实际调用验证。以下测试不要求安装或登录 agy。
+[技能入口](skills/agy/SKILL.md)和[调用脚本](skills/agy/scripts/consult.sh)位于 `skills/agy/`。已在 macOS 的 Bash 3.2 和 agy 1.6.4 上验证。若 CLI 改变了最终事件的格式，脚本会报告未取得答复。直接从源码调用时若没有 `empty/`，脚本使用系统的 `mktemp`、`rmdir` 管理临时目录。
+
+以下测试使用临时用户目录和模拟 CLI，不要求安装或登录 agy。
 
 ```sh
-python3 -B -m unittest discover -s tests -v
-printf '%s\n' '单机配置文件如何避免写入中断？' | python3 skills/agy/scripts/consult.py ask --dry-run
-printf '%s\n' 'def can_fulfill(stock, quantity):' '    return 0 < quantity < stock' | python3 skills/agy/scripts/consult.py review --dry-run
+bash tests/run.sh
+printf '%s\n' '单机配置文件如何避免写入中断？' | bash skills/agy/scripts/consult.sh ask --dry-run
+printf '%s\n' 'def can_fulfill(stock, quantity):' '    return 0 < quantity < stock' | bash skills/agy/scripts/consult.sh review --dry-run
 ```
 
 ## 许可
