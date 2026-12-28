@@ -1,7 +1,7 @@
 #!/bin/bash
 # Offline integration tests. No real CLI, account or developer home involved.
 set -euo pipefail
-unset CDPATH
+unset CDPATH CODEX_AGY_CLI CODEX_GROK_CLI
 root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/agy-tests.XXXXXXXX")
 trap 'rm -rf -- "$sandbox"' EXIT
@@ -94,6 +94,40 @@ chmod +x "$sandbox/block/cp"
     install_skill --uninstall
 )
 printf 'ok - concurrent install and uninstall excluded, failed copy rolled back\n'
+
+# No partial uninstall on an ordinary permissions error. A later failure
+# must leave the public path free for a clean reinstall.
+(
+    export CODEX_HOME="$sandbox/remove"
+    dir=$CODEX_HOME/skills/grok
+    install_skill grok >/dev/null
+    trap 'if [[ -d $dir/scripts ]]; then chmod u+w "$dir/scripts"; fi' EXIT
+    chmod u-w "$dir/scripts"
+    if [[ ! -w $dir/scripts ]]; then
+        reject install_skill grok --uninstall
+        cmp "$dir/SKILL.md" "$root/skills/grok/SKILL.md"
+        cmp "$dir/agents/openai.yaml" "$root/skills/grok/agents/openai.yaml"
+    fi
+    chmod u+w "$dir/scripts"
+    trap - EXIT
+    mkdir "$sandbox/fail-rm"
+    printf '#!/bin/bash\nexit 1\n' >"$sandbox/fail-rm/rm"
+    chmod +x "$sandbox/fail-rm/rm"
+    PATH="$sandbox/fail-rm:$PATH" reject install_skill grok --uninstall
+    [[ ! -e $dir && $(cat "$sandbox/err") == *".uninstall-grok."* ]] || fail
+    install_skill grok >/dev/null
+    chmod 400 "$dir/LICENSE"
+    # A non-TTY test cannot elicit the interactive override prompt from rm.
+    # Require non-interactive removal of the verified read-only file.
+    cat >"$sandbox/fail-rm/rm" <<'REMOVE'
+#!/bin/bash
+if [[ $* == */LICENSE && $1 != -f ]]; then exit 1; fi
+exec "$REAL_RM" "$@"
+REMOVE
+    REAL_RM="$sandbox/bin/rm" PATH="$sandbox/fail-rm:$PATH" install_skill grok --uninstall >/dev/null
+    [[ ! -e $dir ]] || fail
+)
+printf 'ok - uninstall preflight and recovery after cleanup errors\n'
 
 reject consult ask <<<"missing CLI"
 export TRACE="$sandbox/trace"
@@ -279,6 +313,45 @@ done
 [[ $(cat "$TRACE/gcount") == x ]] || fail
 printf 'ok - Grok uses raw stdin, isolated directory, no agy and restricted single-turn flags\n'
 
+for helper in "$script" "$gscript"; do
+    for text in 'example://:DUMMY@app.example.invalid/path' 'password="1234567"' \
+        'AWS_SECRET_ACCESS_KEY=DUMMY_FOR_TEST_ONLY' $'{"api_key":\n  "DUMMY_FOR_TEST_ONLY"}' \
+        $'{"password":\r\n "123"}' 'password=1234567' 'password="getPassword()"'; do
+        reject bash "$helper" review <<<"$text"
+    done
+    for text in 'const password = getPassword();' 'if (password === value) {}' \
+        'example://app.example.invalid/path' 'AWS_SECRET_ACCESS_KEY=$MY_KEY'; do
+        bash "$helper" review --dry-run <<<"$text" >/dev/null
+    done
+done
+[[ $(cat "$TRACE/count") == "$before" && $(cat "$TRACE/gcount") == x ]] || fail
+printf 'ok - both providers block sensitive literals before starting a CLI\n'
+
+for text in 'password := "DUMMY_ONLY"' 'if (api_key := "abc"):' \
+    'password="$VAR""example"' 'password="$VAR"-1234' 'password="$VAR"+suffix' \
+    'password: "false"' '{"password":"null"}' 'api_key: "string"' \
+    'if (password==expected) { api_key := "abc"; }' \
+    $'password:\n  api_key: "abc"' $'password:\n  "DUMMY_ONLY"'; do
+    reject consult review --dry-run <<<"$text"
+done
+for text in 'if (password==expected)' 'if (password==="x")' 'if (password == "x")' \
+    $'password:\n  type: string' $'Reset password:\nClick here' \
+    'def f(password: str):' 'api_key: string' '{"password": null}' 'password: false' \
+    'https://host.example.invalid:8443?email=user@example.invalid' \
+    'http://localhost:3000#user@host' 'password := getPassword()'; do
+    consult review --dry-run <<<"$text" >/dev/null
+done
+printf 'ok - distinguish assignments and joined secrets from comparisons, schema types and URL queries\n'
+
+(
+    export HOME="$sandbox/lookup"
+    mkdir -p "$HOME/.local/bin/grok" "$HOME/.grok/bin"
+    ln -s "$sandbox/only-grok/grok" "$HOME/.grok/bin/grok"
+    PATH="$sandbox/only-agy" "$BASH" "$gscript" ask <material >actual
+    [[ $(cat actual) == "$gok" ]] || fail
+)
+printf 'ok - a searchable directory does not shadow the Grok fallback\n'
+
 for bad in '' "$success" '{"type":"result","subtype":"success","is_error":true,"result":"wrong"}' \
     '{"type":"result","subtype":"error","is_error":false,"result":"wrong"}' \
     '{"type":"result","subtype":"success","result":"missing error flag"}' \
@@ -293,6 +366,70 @@ printf '%s\n' "$gok" >"$TRACE/greply"
 EXIT_CODE=1 reject grok_consult ask <material
 [[ $(cat "$TRACE/count") == "$before" ]] || fail
 printf 'ok - Grok rejects incomplete, error, tool and cross-provider events\n'
+
+for helper in "$script" "$gscript"; do
+    if [[ $helper == "$script" ]]; then
+        reply=$TRACE/reply
+        prefix='{"event":"result","result":{"status":"SUCCESS","response":"'
+        suffix='"}}'
+    else
+        reply=$TRACE/greply
+        prefix='{"type":"result","subtype":"success","is_error":false,"result":"'
+        suffix='"}'
+    fi
+    for blank in '　' '\u3000' ' \n\u00A0\u2009　' ' '; do
+        printf '%s%s%s\n' "$prefix" "$blank" "$suffix" >"$reply"
+        reject bash "$helper" ask <material
+    done
+    printf '%s%s%s\n' "$prefix" '　非空\u3000' "$suffix" >"$reply"
+    bash "$helper" ask <material >actual
+    [[ $(cat actual) == *'　非空\u3000'* ]] || fail
+done
+printf 'ok - literal and JSON-escaped Unicode whitespace alone is not an answer\n'
+
+# Exercise the byte limit with multibyte text on both sides of the pipe.
+(
+    chunk=中
+    for ((i=0; i<15; i++)); do chunk+=$chunk; done
+    printf '%s' "$chunk" >full-size
+    printf '{"event":"result","result":{"status":"SUCCESS","response":"%s"}}\n' "$chunk" >"$TRACE/reply"
+    printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' "$chunk" >"$TRACE/greply"
+    consult review --timeout 45 <full-size >actual
+    [[ $(cat "$TRACE/request") == *"$chunk"'"}}' ]] || fail
+    cmp "$TRACE/reply" actual
+    grok_consult review --timeout 45 <full-size >actual
+    [[ $(cat "$TRACE/grequest") == *"$chunk" ]] || fail
+    cmp "$TRACE/greply" actual
+)
+printf 'ok - both providers preserve 96 KiB UTF-8 input and long responses\n'
+
+# Emit raw bytes directly. A Bash line reader in a mock would lose the NUL.
+(
+    export HOME="$sandbox/bytes"
+    mkdir -p "$HOME/.local/bin"
+    for id in agy grok; do
+        cli=$HOME/.local/bin/$id
+        if [[ $id == agy ]]; then event=$success; else event=$gok; fi
+        cat >"$cli" <<'BYTES'
+#!/bin/bash
+case $MODE in
+    middle) printf '%s\000%s\n' "${EVENT:0:8}" "${EVENT:8}" ;;
+    tail) printf '%s\000extra\n' "$EVENT" ;;
+    boundary) printf '%8192s\000%s\n' '' "$EVENT" ;;
+    late) printf '%s\n%8192s\000' "$EVENT" '' ;;
+    valid) printf '%8191s\n%s' '' "$EVENT" ;;
+esac
+BYTES
+        chmod +x "$cli"
+        helper=$CODEX_HOME/skills/$id/scripts/consult.sh
+        for mode in middle tail boundary late; do
+            MODE=$mode EVENT=$event reject bash "$helper" ask <material
+        done
+        MODE=valid EVENT=$event bash "$helper" ask <material >actual
+        [[ $(cat actual) == "$event" ]] || fail
+    done
+)
+printf 'ok - reject raw NUL across output chunks without losing an unterminated final line\n'
 
 # Both the CLI and an inherited pipe must be bounded by the same deadline.
 cat >"$sandbox/bin/agy" <<'FAKE'
@@ -313,6 +450,93 @@ MODE=wait reject grok_consult ask --timeout 1 <material
 [[ $(cat "$sandbox/err") == *'Grok Build 超时'* && $(cat "$TRACE/timed") == xxx ]] || fail
 printf 'ok - timeout without resubmission\n'
 
+cat >"$sandbox/bin/agy" <<'FAKE'
+#!/bin/bash
+printf 'diagnostic\n' >&2
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"ok"}}'
+(IFS= read -r -t 8 <>"$TRACE/fifo") >/dev/null &
+FAKE
+start=$SECONDS
+if captured=$(consult ask --timeout 1 <material 2>&1); then fail; fi
+[[ $captured == *diagnostic* && $captured == *超时* && $captured != *SUCCESS* ]] || fail
+(( SECONDS - start < 5 )) || fail
+printf 'ok - the deadline includes descendants holding only stderr\n'
+
+# Hold two calls inside the same installed skill. Never let either observe
+# or change the other call's working directory.
+cat >"$sandbox/bin/agy" <<'FAKE'
+#!/bin/bash
+printf '%s\n' "$PWD" >"$TRACE/started"
+IFS= read -r -t 8 _ <>"$TRACE/release-$SLOT" || exit 1
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"模型意见"}}'
+FAKE
+mkfifo "$TRACE/started" "$TRACE/release-one" "$TRACE/release-two"
+exec 5<>"$TRACE/started" 6<>"$TRACE/release-one" 7<>"$TRACE/release-two"
+SLOT=one bash "$script" ask <material >one &
+first=$!
+IFS= read -r -t 5 a <&5 || fail
+SLOT=two bash "$script" ask <material >two &
+second=$!
+IFS= read -r -t 5 b <&5 || fail
+[[ -d $a && -d $b && ! $a -ef $b ]] || fail
+reject install_skill --uninstall
+reject consult ask --timeout 1 <material
+[[ $(cat "$sandbox/err") == *忙* ]] || fail
+printf 'go\n' >&6
+printf 'go\n' >&7
+wait "$first"
+wait "$second"
+[[ $(cat one) == "$success" && $(cat two) == "$success" ]] || fail
+exec 5>&- 6>&- 7>&-
+install_skill >/dev/null
+printf 'ok - concurrent calls reserve distinct directories and prevent removal\n'
+
+printf 'occupied\n' >"$dest/.empty.claim"
+printf 'keep\n' >"$dest/empty-2/.private"
+reject consult ask --timeout 1 <material
+[[ $(cat "$sandbox/err") == *非空* && ! -s $dest/.empty-2.claim ]] || fail
+[[ $(cat "$dest/.empty.claim") == occupied ]] || fail
+reject install_skill --uninstall
+rm "$dest/empty-2/.private"
+: >"$dest/.empty.claim"
+mv "$dest/.empty.claim" "$sandbox/real-claim"
+ln -s "$sandbox/real-claim" "$dest/.empty.claim"
+reject consult ask --timeout 1 <material
+reject install_skill --uninstall
+[[ ! -s $sandbox/real-claim ]] || fail
+rm "$dest/.empty.claim"
+mv "$sandbox/real-claim" "$dest/.empty.claim"
+printf 'ok - preserve foreign claims and refuse symlinks and nonempty fallback workspaces\n'
+
+# Inject loss of the control pipe before the PID handoff in a private copy.
+(
+    export CODEX_HOME="$sandbox/controller"
+    install_skill >/dev/null
+    private=$CODEX_HOME/skills/agy/scripts
+    mkfifo "$TRACE/handshake" "$TRACE/finished"
+    exec 5<>"$TRACE/handshake" 6<>"$TRACE/finished"
+    cat >"$sandbox/bin/agy" <<'FAKE'
+#!/bin/bash
+printf '%s\n' "$$" >"$TRACE/handshake"
+IFS= read -r -t 5 _ <>"$TRACE/fifo"
+printf 'orphan\n' >"$TRACE/finished"
+FAKE
+    sed -e '/^watchdog() {$/a\
+    return 1' -e '/^    if "\$stopping"; then stop_group KILL/i\
+    IFS= read -r -t 4 pid <>"$TRACE/handshake" || exit 1\
+    printf "%s\\n" "$pid" >"$TRACE/held-pid"' \
+        "$root/scripts/consult-common.sh" >"$private/consult-common.sh"
+    start=$SECONDS
+    reject bash "$private/consult.sh" ask --timeout 1 <material
+    pid=$(cat "$TRACE/held-pid")
+    (( SECONDS - start < 4 )) || fail
+    if kill -0 "$pid" 2>/dev/null; then
+        IFS= read -r -t 1 _ <&6 || :
+        if kill -0 "$pid" 2>/dev/null; then fail; fi
+    fi
+)
+printf 'ok - a lost watchdog cannot strand a running CLI at PID handoff\n'
+
 # Cancel only the top-level script. Its CLI must exit before the deadline,
 # and direct use from a checkout must remove its temporary workspace.
 cat >"$sandbox/bin/agy" <<'FAKE'
@@ -323,18 +547,25 @@ IFS= read -r -t 10 _ <>"$TRACE/fifo"
 FAKE
 mkfifo "$TRACE/ready"
 exec 7<>"$TRACE/ready"
-bash "$root/skills/agy/scripts/consult.sh" review --timeout 8 <material >out 2>err &
-controller=$!
-IFS= read -r -t 5 cli <&7 || fail
-start=$SECONDS
-kill -TERM "$controller"
-if wait "$controller"; then fail; fi
-[[ $((SECONDS-start)) -lt 5 && ! -s out && ! -d $(cat "$TRACE/work") ]] || fail
-if kill -0 "$cli" 2>/dev/null; then
-    IFS= read -r -t 1 _ <&7 || :
-    if kill -0 "$cli" 2>/dev/null; then fail; fi
-fi
-printf 'ok - cancellation stops the CLI and removes the temporary workspace\n'
+for helper in "$root/skills/agy/scripts/consult.sh" "$script"; do
+    bash "$helper" review --timeout 8 <material >out 2>err &
+    controller=$!
+    IFS= read -r -t 5 cli <&7 || fail
+    start=$SECONDS
+    kill -TERM "$controller"
+    if wait "$controller"; then fail; fi
+    [[ $((SECONDS-start)) -lt 5 && ! -s out ]] || fail
+    if kill -0 "$cli" 2>/dev/null; then
+        IFS= read -r -t 1 _ <&7 || :
+        if kill -0 "$cli" 2>/dev/null; then fail; fi
+    fi
+    if [[ $helper == "$script" ]]; then
+        [[ $(cat "$TRACE/work") -ef $dest/empty && ! -s $dest/.empty.claim ]] || fail
+    else
+        [[ ! -d $(cat "$TRACE/work") ]] || fail
+    fi
+done
+printf 'ok - cancellation stops the CLI and releases installed and temporary workspaces\n'
 
 install_skill --uninstall
 install_skill --uninstall

@@ -2,30 +2,13 @@
 # Send one JSON message to Antigravity and keep its final event.
 set -euo pipefail
 readonly provider=agy service=Antigravity
-
-# Only five JSON string escapes remain after validation. Keep code out of argv.
-encode_request() {
-    # Set byte mode BEFORE measuring. Substitute on short chunks to avoid
-    # repeatedly copying the entire input for each quote on Bash 3.2.
-    local LC_ALL=C
-    local len=${#prompt} i s IFS=
-    local parts=("")
-    for ((i=0; i<len; i+=256)); do
-        s=${prompt:i:256}
-        s=${s//\\/\\\\}
-        s=${s//\"/\\\"}
-        s=${s//$'\n'/\\n}
-        s=${s//$'\r'/\\r}
-        s=${s//$'\t'/\\t}
-        parts+=("$s")
-    done
-    printf -v message '{"event":"user","message":{"content":"%s"}}' "${parts[*]}"
-}
+readonly agy_settings='{"agentMode":"","toolPermission":"strict","permissions":{"deny":["read_file(*)","write_file(*)","command(*)","unsandboxed(*)","read_url(*)","execute_url(*)","mcp(*)"]}}'
 
 prepare_request() {
-    encode_request
-    local settings='{"agentMode":"","toolPermission":"strict","permissions":{"deny":["read_file(*)","write_file(*)","command(*)","unsandboxed(*)","read_url(*)","execute_url(*)","mcp(*)"]}}'
-    args=(--no-server --disable-slash-commands --sandbox --settings "$settings"
+    local quoted
+    quote_string "$prompt"
+    printf -v message '{"event":"user","message":{"content":%s}}' "$quoted"
+    args=(--no-server --disable-slash-commands --sandbox --settings "$agy_settings"
           --input-format stream-json --output-format stream-json --print-timeout "${timeout}s")
 }
 

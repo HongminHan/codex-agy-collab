@@ -6,8 +6,34 @@ umask 077
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage='用法：bash consult.sh ask|review [--model ID] [--timeout 秒] [--dry-run] < 材料'
 usage+=$'\n用法：bash consult.sh visual --image 图片 [--image 图片...] [--timeout 秒] [--dry-run] < 问题'
+usage+=$'\n用法：bash consult.sh doctor'
 visual=false
+bash_visual=false
 images=()
+find_cli() {
+    if [[ $provider == agy ]]; then cli=${CODEX_AGY_CLI:-}; else cli=${CODEX_GROK_CLI:-}; fi
+    if [[ -n $cli ]]; then
+        [[ $cli == /* && -f $cli && -x $cli ]] || fail "请为 $provider 指定可执行文件的绝对路径。"
+        return 0
+    fi
+    cli=$HOME/.local/bin/$provider
+    if [[ $provider == grok && ( ! -f $cli || ! -x $cli ) ]]; then cli=$HOME/.grok/bin/grok; fi
+    if [[ ! -f $cli || ! -x $cli ]]; then
+        cli=$(type -P "$provider") || return 1
+    fi
+    [[ $cli == /* && -f $cli && -x $cli ]]
+}
+
+case ${1-} in
+    doctor|visual)
+        runtime_dir=$(cd -P -- "${BASH_SOURCE[0]%/*}" && pwd)
+        source "$runtime_dir/vision.sh"
+        if [[ $1 == doctor ]]; then
+            (( $# == 1 )) || fail "$usage"
+            doctor
+            exit 0
+        fi ;;
+esac
 case ${1-} in
     visual) visual=true; timeout=300; task= ;;
     ask) timeout=300; task='请独立评估下面的决策。先给建议，再指出关键依据、最强反例和会改变结论的条件。证据不足时明确缺少什么，给出成本最低的验证方法。' ;;
@@ -64,7 +90,7 @@ read_material() {
         '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'
         '(^|[^[:alnum:]_])(gh[pousr]_|github_pat_|sk-|xai-|AIza|AKIA)[A-Za-z0-9_-]{16,}'
         $'authorization["\x27]?[[:blank:]]*[:=][[:blank:]]*["\x27]?bearer[[:blank:]]+[a-z0-9._~+/-]{12,}'
-        '://[^/:@[:space:]]+:[^/@[:space:]]+@'
+        '://[^/?#:@[:space:]]*:[^/?#@[:space:]]+@'
     )
     local pattern
     shopt -s nocasematch
@@ -99,18 +125,36 @@ read_material() {
         done
     done
 
-    # Scan each assignment, including whitespace inside quoted values.
-    local assignment=$'(api[_-]?(key|token)|access[_-]?token|password|secret([_-]?key)?)["\x27]?[[:blank:]]*[:=][[:blank:]]*'
-    assignment+=$'("([^"\\\\\n]|\\\\[^\n])+|\x27([^\x27\\\\\n]|\\\\[^\n])+|[^[:space:]"\x27,;]+)'
-    local reference='^(undefined|process[.]env[.][a-z_][a-z_0-9]*)$'
+    # Parse the operator before scanning a value. A comparison must not
+    # consume another assignment that appears later on the same line.
+    local assignment=$'(aws_secret_access_key|api[_-]?(key|token)|access[_-]?token|password|secret([_-]?key)?)(["\x27]?)[[:blank:]]*(:=|==+|[:=])[[:blank:]]*'
+    local literal=$'^("([^"\\\\\n]|\\\\[^\n])+|\x27([^\x27\\\\\n]|\\\\[^\n])+|[^[:space:]"\x27,;]+)'
+    local quote op newline=$'^[\r\n][[:space:]]*'
+    local type_hint='^(str|string)([)]:?)?$'
+    local constant='^(null|true|false|None)[]})]*$'
+    local reference='^(undefined|process[.]env[.][a-z_][a-z_0-9]*|getPassword[(][)])$'
     local variable='^"?[$]([a-z_][a-z_0-9]*|[{][a-z_][a-z_0-9]*(:[-?])?[}])$'
-    local concatenated=$'^["\x27][a-z0-9_]'
+    local concatenated=$'^["\x27][^][:space:],;)}]'
     local getenv_arg=$'^("[a-z_][a-z_0-9]*"|\x27[a-z_][a-z_0-9]*\x27)[[:blank:]]*[)]'
     rest=$body
     while [[ $rest =~ $assignment ]]; do
         match=${BASH_REMATCH[0]}
-        value=${BASH_REMATCH[4]}
+        quote=${BASH_REMATCH[4]}
+        op=${BASH_REMATCH[5]}
         rest=${rest#*"$match"}
+        [[ $op == '=='* ]] && continue
+        if [[ $rest =~ $newline ]]; then
+            rest=${rest:${#BASH_REMATCH[0]}}
+            # Follow wrapped JSON values, not unrelated prose or a YAML subtree.
+            [[ -n $quote || $rest == \"* || $rest == \'* ]] || continue
+        fi
+        [[ $rest =~ $literal ]] || continue
+        value=${BASH_REMATCH[0]}
+        rest=${rest:${#value}}
+        if [[ $op == : ]]; then
+            [[ $value =~ $constant ]] && continue
+            [[ -z $quote && $value =~ $type_hint ]] && continue
+        fi
         if [[ $value == \"* || $value == \'* ]]; then
             [[ $rest =~ $concatenated ]] && fail '检测到疑似拼接的凭据，请先检查并脱敏。'
         fi
@@ -118,59 +162,110 @@ read_material() {
         [[ $value == 'os.getenv(' && $rest =~ $getenv_arg ]] && continue
         case $value in \"*|\'*) value=${value:1} ;; esac
         [[ $value == '<REDACTED>' || $value == '[REDACTED]' ]] && continue
-        if (( ${#value} >= 8 )); then fail '检测到疑似凭据，请先检查并脱敏。'; fi
+        fail '检测到疑似凭据，请先检查并脱敏。'
     done
     shopt -u nocasematch
+}
+
+# Only five JSON string escapes remain after validation. Keep code out of argv.
+quote_string() {
+    local prompt=$1
+    # Set byte mode BEFORE measuring. Substitute on short chunks to avoid
+    # repeatedly copying the entire input for each quote on Bash 3.2.
+    local LC_ALL=C
+    local len=${#prompt} i s IFS=
+    local parts=("")
+    for ((i=0; i<len; i+=256)); do
+        s=${prompt:i:256}
+        s=${s//\\/\\\\}
+        s=${s//\"/\\\"}
+        s=${s//$'\n'/\\n}
+        s=${s//$'\r'/\\r}
+        s=${s//$'\t'/\\t}
+        parts+=("$s")
+    done
+    printf -v quoted '"%s"' "${parts[*]}"
 }
 
 read_material
 if "$visual"; then
     (( ${#images[@]} > 0 )) || fail "$usage"
-    # Probe locally before giving the adapter any data. Never retry a sent request.
-    usable_node() {
-        local version
-        [[ $1 == /* && -f $1 && -x $1 ]] &&
-            version=$("$1" --version </dev/null 2>/dev/null) &&
-            [[ $version =~ ^v([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 20 ))
-    }
-    node_bin=/Applications/ChatGPT.app/Contents/Resources/node
-    if [[ $OSTYPE != darwin* ]] || ! usable_node "$node_bin"; then
-        if ! node_bin=$(type -P node) || ! usable_node "$node_bin"; then
-            printf '%s\n' '视觉审查需要 Node.js 20+，请检查 ChatGPT 桌面版或 PATH 中的 node。' >&2
-            exit 1
+    select_visual_runtime || fail '未找到可用的图片运行环境，请运行 doctor。文本功能不受影响。'
+    body=${body#"${body%%[![:space:]]*}"}
+    body=${body%"${body##*[![:space:]]}"}
+    body=$visual_intro$'\n'$body
+    if "$bash_visual"; then
+        prepare_images
+    else
+        vision=("$node_bin" "$runtime_dir/vision.mjs" "$provider" "$timeout")
+        if "$preview"; then
+            exec "${vision[@]}" --dry-run "${images[@]}" <<<"$body"
         fi
     fi
-    # Resolve the shared adapter before switching to a private directory.
-    runtime_dir=$(cd -P -- "${BASH_SOURCE[0]%/*}" && pwd)
-    vision=("$node_bin" "$runtime_dir/vision.mjs" "$provider" "$timeout")
+else
+    prompt=$intro$'\n'$task$'\n\n以下是本次材料：\n'$body
     if "$preview"; then
-        exec "${vision[@]}" --dry-run "${images[@]}" <<<"$body"
+        printf '%s\n' "$prompt"
+        exit 0
     fi
 fi
-prompt=$intro$'\n'$task$'\n\n以下是本次材料：\n'$body
-if "$preview"; then
-    printf '%s\n' "$prompt"
-    exit 0
-fi
 
-cli=$HOME/.local/bin/$provider
-if [[ $provider == grok && ! -x $cli ]]; then cli=$HOME/.grok/bin/grok; fi
-if [[ ! -f $cli || ! -x $cli ]]; then
-    cli=$(type -P "$provider") || fail "未找到 $service CLI，请安装后运行 $provider models。"
-fi
-[[ $cli == /* ]] || fail "请通过绝对路径配置 $provider 所在的 PATH 目录。"
+find_cli || fail "未找到 $service CLI，请安装后运行 $provider models。"
 if ! "$visual"; then prepare_request; fi
 if [[ -n $model ]]; then args+=(--model "$model"); fi
 
-# The installer reserves an empty working directory. Direct source checkouts
-# have no empty directories in Git, so use a temporary one in that case.
-work=$script_dir/../empty
-if [[ ! -d $work ]]; then
+# Append one short record on a local filesystem. If two processes saw an
+# empty file at once, only the first PID can enter. Only that owner clears it.
+release_work() {
+    local owner
+    if [[ -n $claim && -f $claim && ! -L $claim ]] &&
+        IFS= read -r owner <"$claim" && [[ $owner == "$$" ]]; then
+        : >"$claim"
+    fi
+}
+
+reserve_work() {
+    local slot file owner lock=$skill_root/../.install-$provider.lock
+    [[ ! -e $lock ]] || fail '安装或卸载进行中，未发送。'
+    for slot in empty empty-2; do
+        work=$skill_root/$slot
+        file=$skill_root/.$slot.claim
+        [[ -f $file && ! -L $file && -w $file ]] || fail '工作目录占用标记不可用。'
+        [[ ! -s $file ]] || continue
+        claim=$file
+        printf '%s\n' "$$" >>"$claim"
+        if IFS= read -r owner <"$claim" && [[ $owner == "$$" ]]; then
+            [[ ! -e $lock ]] || fail '安装或卸载进行中，未发送。'
+            return 0
+        fi
+        claim=
+    done
+    fail "$provider 的工作目录都忙，未发送。请等待当前调用结束。"
+}
+
+cleanup_work() {
+    if [[ -n ${pipe_dir:-} ]]; then
+        PATH=/usr/bin:/bin rm -f -- "$pipe_dir/input" "$pipe_dir/output" || :
+        PATH=/usr/bin:/bin rmdir -- "$pipe_dir" || :
+    fi
+    if [[ -n ${claim:-} ]]; then release_work; fi
+    if [[ -n ${source_work:-} ]]; then rmdir -- "$source_work"; fi
+}
+
+pipe_dir= source_work= claim=
+skill_root=$(cd -P -- "$script_dir/.." && pwd)
+if [[ -f $script_dir/consult-common.sh ]]; then
+    trap cleanup_work EXIT
+    trap 'exit 1' HUP INT TERM
+    reserve_work
+else
+    # Source checkout, without installer-created directories.
     temp_root=$(cd -P -- "${TMPDIR:-/tmp}" && pwd)
     work=$(mktemp -d "$temp_root/codex-$provider.XXXXXXXX")
-    trap 'rmdir -- "$work"' EXIT
+    source_work=$work
+    trap cleanup_work EXIT
 fi
-[[ ! -L $work && -r $work ]] || fail '工作目录不可用。'
+[[ -d $work && ! -L $work && -r $work && -x $work ]] || fail '工作目录不可用。'
 (
     unset GLOBIGNORE
     shopt -s nullglob dotglob
@@ -179,7 +274,9 @@ fi
 ) || fail '工作目录非空，未发送。'
 cd -P -- "$work"
 
-if "$visual"; then
+if "$bash_visual"; then
+    make_acp_pipe
+elif "$visual"; then
     # Keep the EXIT trap in this shell. The adapter stops its own CLI group.
     stopping=false
     trap 'stopping=true' HUP INT TERM
@@ -205,24 +302,53 @@ stop_group() {
     exit 1
 }
 
-# The pipeline and any CLI descendants share a new process group. FD 3
-# carries only the validated event, never the CLI's own output descriptors.
+# read with the default delimiter silently drops or truncates at raw NUL.
+# In byte mode a successful short read with -d '' can only mean a NUL.
+check_bytes() {
+    local LC_ALL=C chunk
+    while IFS= read -r -d '' -n 8192 chunk; do
+        (( ${#chunk} == 8192 )) || return 1
+        printf '%s' "$chunk"
+    done
+    printf '%s' "$chunk"
+}
+
+# Keep diagnostics inside the supervised pipeline. A descendant holding
+# only stderr must not keep the caller's capture pipe open after timeout.
+diagnostics() {
+    local line
+    while IFS= read -r line || [[ -n $line ]]; do printf '%s\n' "$line" >&2; done
+}
+
+# FD 3 carries the validated event. FD 4 routes CLI stdout past the stderr
+# reader. Neither descriptor should remain open in the CLI itself.
 run_cli() {
     local stopping=false child status=0
     trap 'stopping=true' HUP INT TERM
     set -m
     (
         set +m
-        "$cli" "${args[@]}" <<<"$message" 3>&- | final_event >&3 3>&-
+        if "$bash_visual"; then
+            # ACP servers can stay alive after end_turn. Supervise the
+            # one-turn client and stop the entire group on its return.
+            "$cli" "${args[@]}" 3>&- 2>/dev/null <"$pipe_dir/input" >"$pipe_dir/output" &
+            acp_chat 6>"$pipe_dir/input" <"$pipe_dir/output" >&3 3>&-
+        else
+            {
+                "$cli" "${args[@]}" <<<"$message" 2>&1 >&4 4>&- | diagnostics 4>&-
+            } 4>&1 3>&- | check_bytes 3>&- | final_event >&3 3>&-
+        fi
     ) >/dev/null &
     child=$!
     set +m
+    trap '' PIPE
     trap 'stop_group KILL "$child"' HUP INT TERM
     if "$stopping"; then stop_group KILL "$child"; fi
-    printf '%s\n' "$child"
+    printf '%s\n' "$child" 2>/dev/null || stop_group KILL "$child"
     wait "$child" 2>/dev/null || status=$?
+    if "$bash_visual"; then kill -KILL -- "-$child" 2>/dev/null || :; fi
     trap - HUP INT TERM
-    printf 'done\n' 2>/dev/null
+    printf 'done\n' 2>/dev/null || :
     return "$status"
 }
 
@@ -291,12 +417,19 @@ parse_value() {
     esac
 }
 
-final_event() {
-    local LC_ALL=C line result= event status response is_error json token
+json_rules() {
     local string='"([^"\\[:cntrl:]]|\\(["\\/bfnrt]|u[[:xdigit:]]{4}))*"'
     local number='-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?'
-    local token_re="^[[:space:]]*($string|$number|true|false|null|[][{},:])"
-    local blank='^"([[:space:]]|\\[ntrf]|\\u00(09|0[aAdDcC]|20))*"$'
+    token_re="^[[:space:]]*($string|$number|true|false|null|[][{},:])"
+    # Unicode White_Space in UTF-8 and in JSON's four-digit escape form.
+    local spaces=$'\xc2[\x85\xa0]|\xe1\x9a\x80|\xe2\x80[\x80-\x8a\xa8\xa9\xaf]|\xe2\x81\x9f|\xe3\x80\x80'
+    local escaped='\\u(00(09|0[a-dA-D]|20|85|[aA]0)|1680|200[0-9aA]|202[89fF]|205[fF]|3000)'
+    blank='^"([[:space:]]|\\[ntrf]|'"$spaces|$escaped"')*"$'
+}
+
+final_event() {
+    local LC_ALL=C line result= event status response is_error json token token_re blank
+    json_rules
     while IFS= read -r line || [[ -n $line ]]; do
         valid_text "$line" || return 1
         [[ $line =~ [^[:space:]] ]] || continue

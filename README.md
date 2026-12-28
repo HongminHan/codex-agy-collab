@@ -1,6 +1,8 @@
 # codex-agy-collab
 
-在 Codex 里用 `$agy` 请 Antigravity 提供第二意见，或用 `$grok` 请 Grok Build 审查代码。两者都能评估方案和审查代码，由 Codex 核对证据并解释分歧。两个技能相互独立，按需安装。文本咨询和代码审查使用纯 Bash。macOS 看图优先使用 ChatGPT 桌面版内置的 Node.js，版本满足要求时无需单独安装 Node.js。
+在 Codex 里用 `$agy` 请 Antigravity 提供第二意见，或用 `$grok` 请 Grok Build 评估方案、审查代码和对照多张截图。两个技能独立安装，由 Codex 核对证据并解释分歧。
+
+**通常只需准备所选服务的 CLI 并登录。** 文本使用纯 Bash。看图优先复用现有运行时，也能使用 Bash 和系统文件工具。无需安装 npm 包、Python 或 jq，安装器不会下载软件或修改全局配置。
 
 > 问问 agy，这两种缓存方案怎么选？如果你们意见不同，告诉我原因。
 
@@ -8,14 +10,14 @@
 
 ## 按需安装
 
-准备好 Codex、Bash 3.2+ 和所选服务已登录的 CLI。每个人使用自己的账号和额度。只需安装准备使用的那一项。
+适用于本地 macOS 或 Linux，需要 Codex、Bash 3.2+、常见系统命令和所选服务已登录的 CLI。每个人使用自己的账号和额度。看图还需要该 CLI 在 ACP v1 中声明支持图片。原生 Windows PowerShell 未适配。
 
 | Codex 入口 | 所需命令行工具 | 检查可用模型 | 登录 |
 | --- | --- | --- | --- |
 | `$agy` | [Google Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) | `agy models` | `agy login` |
 | `$grok` | [Grok Build CLI](https://docs.grok.com/build/overview) | `grok models` | `grok login` |
 
-解压分享包 `codex-agy-collab.zip` 或 [GitHub 源码 ZIP](https://github.com/HongminHan/codex-agy-collab/archive/refs/heads/main.zip)，进入包含 `install.sh` 的目录。已配置 GitHub SSH 的用户也可克隆仓库。
+收到 `codex-agy-collab.zip` 后直接解压，进入包含 `install.sh` 的目录。使用分享包无需 Git。也可以取 [GitHub 源码 ZIP](https://github.com/HongminHan/codex-agy-collab/archive/refs/heads/main.zip) 或克隆已发布的版本。
 
 ```sh
 git clone git@github.com:HongminHan/codex-agy-collab.git
@@ -36,9 +38,23 @@ bash install.sh grok
 
 两者都需要时分别执行上面两条命令。已有 `$agy` 时可直接加装 `$grok`。也可以用 Codex 打开解压后的文件夹，告诉它「请检查并运行 `bash install.sh grok`，只安装 Grok 技能」。
 
-安装和卸载使用 macOS 或 Linux 常见的文件命令，全程离线。技能位于 `~/.codex/skills/agy/` 或 `~/.codex/skills/grok/`。设置了 `CODEX_HOME` 时安装到其 `skills/` 下。每个技能都自带调用脚本、公共脚本副本、许可证和独立空目录。请使用安装器，直接复制单个源码子目录会缺少公共脚本。安装器不会下载 CLI、改写配置或覆盖其他版本。
+安装和卸载使用 macOS 或 Linux 常见的文件命令，全程离线。技能位于 `~/.codex/skills/agy/` 或 `~/.codex/skills/grok/`。设置了 `CODEX_HOME` 时安装到其 `skills/` 下。请在本地文件系统中使用安装器。它会复制公共脚本、创建工作目录和占用标记，不会下载 CLI、改写配置或覆盖其他版本。
 
-在 Codex 新对话中输入 `$agy` 或 `$grok`。如果尚未显示，重启 Codex 后再试。用 `--dry-run` 可以先在本地检查，不消耗模型额度。
+脚本优先查找 `~/.local/bin/` 下对应的可执行文件。Grok 还会尝试 `~/.grok/bin/grok`，最后查找 `PATH` 中的命令。若 CLI 装在自定义位置，可在单次命令前设置 `CODEX_AGY_CLI=/绝对路径/agy` 或 `CODEX_GROK_CLI=/绝对路径/grok`，无需修改 `PATH`。
+
+## 第一次使用
+
+在安装后的技能目录运行 `bash scripts/consult.sh doctor`。也可以直接告诉 Codex「运行 $agy 的 doctor，然后只预览问题，不发送」。使用 Grok 时换成 `$grok`。以下以默认安装的 agy 为例。
+
+```bash
+skill="${CODEX_HOME:-$HOME/.codex}/skills/agy"
+bash "$skill/scripts/consult.sh" doctor
+printf '%s\n' '如何避免配置文件写到一半中断？' | bash "$skill/scripts/consult.sh" ask --dry-run
+```
+
+`doctor` 仅检查本机的 CLI 路径、Bash 版本和可用的图片运行环境。它不启动服务 CLI，也不验证账号和模型能力。即使尚未安装服务 CLI，也能本地预览。
+
+在 Codex 新对话中输入 `$agy` 或 `$grok`。如果尚未显示，重启 Codex 后再试。如果所在客户端只读取[官方文档列出的用户技能目录](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)，可在安装时使用 `CODEX_HOME="$HOME/.agents" bash install.sh`。只选一个位置，卸载时沿用相同前缀。
 
 > `$grok` 用 `--dry-run` 预览问题「单机保存 200 条配置，JSON 和 SQLite 选哪个？」，不要实际发送。
 
@@ -56,13 +72,27 @@ bash install.sh grok
 
 咨询默认等待 300 秒，代码审查默认等待 600 秒。需要更长时间时可以说「让 agy 审查，超时设为 900 秒」，对应脚本参数 `review --timeout 900`。可选 1 至 86400 的整数秒，从启动 CLI 开始计时。超时或收到中断信号时，脚本会终止本次调用的本地进程组，不自动重发。已发出的请求仍可能消耗额度。
 
+安装后每个技能可同时运行两次。每次调用独占 `empty/` 或 `empty-2/`，两个目录都忙时会在发送前退出。两个技能各用自己的目录，互不占用。`--dry-run` 不占用工作目录。
+
 ## 图片审查
 
-仅图片审查需要 Node.js 20+，无需安装 npm 包。macOS 会先检查 `/Applications/ChatGPT.app/Contents/Resources/node`。这是应用内部路径，更新后可能变化。该路径不可用、版本过低或在其他系统上运行时，脚本使用 `PATH` 中的 `node`。仅在启动前选择运行时，调用失败后不会自动重发图片。
+脚本在本地选好一种运行方式后才启动服务。不会在请求失败后切换运行时、切换模型或重新发送图片。
+
+| 使用环境 | 自动查找的资源 |
+| --- | --- |
+| Codex 桌面端 | 会话提供的 `CODEX_MCP_NODE_PATH`、用户目录里的 Codex 运行时缓存，以及 macOS 上 Codex.app 中可执行的 Node |
+| [Codex CLI](https://learn.chatgpt.com/docs/codex/cli#getting-started) | 不假定独立安装的 CLI 带有 Node。可以使用已有的本地运行时或系统工具 |
+| macOS 上另装了 ChatGPT 桌面应用 | 也会检查 ChatGPT.app 中的 Node。单独安装该应用并非要求 |
+
+以上路径是可选线索，可能因版本、安装位置或当前会话而变化。脚本依次探测会话、缓存、macOS 应用和 `PATH` 中的 Node，要求版本为 20+ 且所需内建模块能加载。只使用已有文件，不运行包管理器。是否启用以 `doctor` 的结果为准。
+
+找不到合适的 Node 时，会自动使用 Bash、`base64`、`head`、`od`、`stat`、`tr`、`mkfifo`、`mktemp`、`rm`、`rmdir` 和一种 SHA-256 工具（`sha256sum`、`shasum` 或 `openssl`）。图片数据保存在内存中，私有临时目录仅存放通信管道。精简系统如缺少这些命令、`/dev/fd` 或可写且支持命名管道的临时目录，仍能使用纯文本功能。
+
+可以用 `CODEX_AGY_NODE=system` 对单次命令指定系统工具，或用 `CODEX_AGY_NODE=/绝对路径/node` 指向已有的 Node 20+。该选项对两个技能都有效。两种运行环境都不可用时，最简单的回退是仅提交经核对的文字描述，不会自动发送图片。
 
 > 让 agy 和 Grok 各自盲审这两张截图，先指出能核对的画面细节，再评价信息层次。不要改代码。
 
-仅向用户指定的服务发送获准图片。先检查画面、EXIF 等元数据和问题，再预览。下面的命令不会启动 CLI。按实际路径替换文件名，核对无误后移除 `--dry-run` 即可发送。将 `agy` 换成 `grok` 可单独使用 Grok。
+仅向用户指定的服务发送获准图片。先检查画面、EXIF 等元数据和问题，再预览。下面的命令不会启动服务 CLI。核对问题、图片顺序和摘要，确认获准外发后才移除 `--dry-run`。如果材料有变化，重新预览。将 `agy` 换成 `grok` 可单独使用 Grok。
 
 ```bash
 bash "${CODEX_HOME:-$HOME/.codex}/skills/agy/scripts/consult.sh" visual --dry-run \
@@ -87,7 +117,7 @@ QUESTION
 
 ## 更新与卸载
 
-重复安装相同版本不会覆盖文件。更新时用原安装包卸载对应技能，再从新版安装。卸载其中一个会保留另一个、CLI、账号和 Codex 配置。
+重复安装相同版本不会覆盖文件。等待该技能的调用结束，用原安装包卸载，再从新版安装。卸载其中一个会保留另一个、CLI、账号和 Codex 配置。
 
 | 操作 | 命令 |
 | --- | --- |
@@ -96,30 +126,34 @@ QUESTION
 
 若已有不同版本、修改、额外文件或符号链接，安装器会停止。核对后将对应的技能目录移到 `skills` 之外备份，再执行所需的安装命令。
 
-每个技能分别加锁。若断电或强制退出后提示安装锁被占用，确认相关任务都已停止，再用 `rmdir` 移除报错中标明的空锁目录。若有未完成的安装，先将残留的技能目录移出备份。
+每个技能分别加锁。断电或强制退出后，先确认该技能的所有调用、安装和卸载任务都已停止，再按情况恢复。
+
+- 如果工作目录一直报忙，检查技能目录下的 `.empty.claim` 和 `.empty-2.claim`。正常空闲时它们是空文件。仅在确认其中只有已结束的进程号且对应工作目录为空时，才清空相应标记的内容，保留文件。目录里如有其他内容，先移出备份。
+- 如果安装锁被占用，用 `rmdir` 移除报错中标明的空锁目录。未完成安装的技能目录需先移出备份。
+- 卸载会先检查权限，再将已核对的技能整体移到 `skills/.uninstall-技能名.随机后缀/` 中清理。如果移出后清理失败，可以直接重装。请单独核对提示的残留目录，保留需要的文件。
 
 ## 开发与验证
 
-[agy](skills/agy/SKILL.md) 和 [grok](skills/grok/SKILL.md) 各有独立的 CLI 参数和结果校验逻辑，共用[输入检查、超时控制和 JSON 解析](scripts/consult-common.sh)。安装后文本模式只调用 Bash 内建命令和所选 CLI。图片模式共用 [ACP 适配器](scripts/vision.mjs)。直接从源码运行时若没有 `empty/`，脚本使用系统的 `mktemp`、`rmdir` 管理临时目录。
+[agy](skills/agy/SKILL.md) 和 [grok](skills/grok/SKILL.md) 各有独立的 CLI 参数和结果校验逻辑，共用[输入检查、超时控制和 JSON 解析](scripts/consult-common.sh)。安装后文本模式只调用 Bash 内建命令和所选 CLI。图片模式共用 [Node 适配器](scripts/vision.mjs) 和 [Bash 适配器](scripts/vision.sh)。直接从源码运行时，脚本使用系统的 `mktemp`、`rmdir` 管理临时目录。
 
 文本模式只返回唯一且成功的最终 JSON 事件。Antigravity 的答复在 `result.response`，Grok Build 的答复在 `result`。未知事件、重复键、转义键名、超过 64 层的嵌套、无效结果或 CLI 非零退出都会报错，不返回中间内容。
 
-离线测试覆盖 macOS Bash 3.2 和 Linux Bash 5.2。真实调用已在 macOS 上使用 agy 1.6.4 和 grok 1.0.116 验证。以下命令无需安装或登录任何 CLI。
+离线测试覆盖 macOS Bash 3.2、Linux Bash 5.2 和 5.3，包括 96 KiB 多字节输入、长答复、并发与取消、超时和卸载恢复。项目曾在 macOS 上使用 agy 1.6.4 和 grok 1.0.116 验证真实调用。以下命令无需安装或登录任何 CLI。
 
 ```sh
 bash tests/run.sh
-node --test tests/vision.test.mjs  # 可选，使用模拟 CLI 完成离线图片测试
+bash tests/recipient.sh           # 空 PATH 下安装、咨询、审查和双图模拟
+node --test tests/vision.test.mjs  # 可选开发测试，使用 Node 20+ 交叉验证两种适配器
 printf '%s\n' '单机配置文件如何避免写入中断？' | bash skills/agy/scripts/consult.sh ask --dry-run
 printf '%s\n' 'can_fulfill() { (( $2 > 0 && $2 < $1 )); }' | bash skills/grok/scripts/consult.sh review --dry-run
 ```
 
 ## 生成分享包
 
-在仓库根目录运行以下命令，从当前提交生成 `dist/codex-agy-collab.zip`。解压后的顶层目录为 `codex-agy-collab/`，不包含 Git 历史和未提交的改动。
+维护者在仓库根目录执行以下命令，用 `zip` 和 `unzip` 生成并检查 `dist/codex-agy-collab.zip`。脚本按文件清单打包工作区当前内容，包括清单内尚未提交的修改。分享前请核对改动。解压后的顶层目录为 `codex-agy-collab/`，不包含 Git 历史或本机安装状态。
 
 ```sh
-mkdir -p dist
-git archive --format=zip --prefix=codex-agy-collab/ -o dist/codex-agy-collab.zip HEAD
+bash scripts/package.sh
 ```
 
 ## 许可
