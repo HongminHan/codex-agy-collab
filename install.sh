@@ -26,6 +26,10 @@ target=$skills/$name
 files=(SKILL.md agents/openai.yaml scripts/consult.sh scripts/consult-common.sh scripts/generate.sh scripts/vision.mjs scripts/vision.sh LICENSE)
 sources=("$source_dir/SKILL.md" "$source_dir/agents/openai.yaml" "$source_dir/scripts/consult.sh"
          "$root/scripts/consult-common.sh" "$root/scripts/generate.sh" "$root/scripts/vision.mjs" "$root/scripts/vision.sh" "$root/LICENSE")
+if [[ $name == agy ]]; then
+    files+=(scripts/media.sh)
+    sources+=("$source_dir/scripts/media.sh")
+fi
 dirs=(agents scripts empty empty-2)
 claims=(.empty.claim .empty-2.claim)
 
@@ -86,6 +90,7 @@ cleanup() {
         if [[ ! -L $target/scripts ]]; then
             rm -f -- "$target/scripts/consult.sh" "$target/scripts/consult-common.sh" \
                 "$target/scripts/generate.sh" "$target/scripts/vision.mjs" "$target/scripts/vision.sh"
+            if [[ $name == agy ]]; then rm -f -- "$target/scripts/media.sh"; fi
         fi
         rm -f -- "$target/.empty.claim" "$target/.empty-2.claim"
         rmdir -- "$target/agents" "$target/scripts" "$target/empty" "$target/empty-2" "$target" 2>/dev/null || :
