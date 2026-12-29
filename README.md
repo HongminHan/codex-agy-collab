@@ -1,16 +1,18 @@
 # codex-agy-collab
 
-在 Codex 里用 `$agy` 请 Antigravity 提供第二意见，或用 `$grok` 请 Grok Build 评估方案、审查代码和对照多张截图。两个技能独立安装，由 Codex 核对证据并解释分歧。
+在 Codex 里用 `$agy` 调用 Antigravity，或用 `$grok` 调用 Grok Build。两个技能都能评估方案、审查代码、对照多张截图和[根据文字生成图片](#文生图)。可以只装一个，也可以让两家独立完成同一任务，再由 Codex 核对结果。
 
-**通常只需准备所选服务的 CLI 并登录。** 文本使用纯 Bash。看图优先复用现有运行时，也能使用 Bash 和系统文件工具。无需安装 npm 包、Python 或 jq，安装器不会下载软件或修改全局配置。
+**通常只需准备所选服务的 CLI 并登录。** 咨询、审查代码和生图使用纯 Bash。看图优先复用现有运行时，也能使用 Bash 和系统文件工具。无需另装 Node.js、npm 包、Python 或 jq，安装器不会下载软件或修改全局配置。
 
 > 问问 agy，这两种缓存方案怎么选？如果你们意见不同，告诉我原因。
 
 > 让 Grok Build 审查刚才的改动，重点看并发和边界条件。你验证它指出的问题，先别改代码。
 
+> 让 agy 和 grok 各生成一张 3:2 的复古收音机产品照，用相同的提示词。保存到当前目录，给我看两张原图。
+
 ## 按需安装
 
-适用于本地 macOS 或 Linux，需要 Codex、Bash 3.2+、常见系统命令和所选服务已登录的 CLI。每个人使用自己的账号和额度。看图还需要该 CLI 在 ACP v1 中声明支持图片。原生 Windows PowerShell 未适配。
+适用于本地 macOS 或 Linux，需要 Codex、Bash 3.2+、常见系统命令和所选服务已登录的 CLI。每个人使用自己的账号和额度。看图需要该 CLI 在 ACP v1 中声明支持图片，生图需要 CLI 和账号开放原生生图工具。原生 Windows PowerShell 未适配。
 
 | Codex 入口 | 所需命令行工具 | 检查可用模型 | 登录 |
 | --- | --- | --- | --- |
@@ -66,13 +68,47 @@ printf '%s\n' '如何避免配置文件写到一半中断？' | bash "$skill/scr
 | 按需咨询 | `这次重构如果查完代码还有关键取舍拿不准，就问 agy。` |
 | 审查变更 | `$grok 只审查暂存区的修改，给出能复现问题的输入。` |
 | 交叉审查 | `让 agy 和 Grok Build 分别审查同一段补丁，再核对它们的分歧。` |
+| 生图 | `$grok 画一只橙色折纸狐狸，1:1，存为 fox.jpg。` |
+| 预览生图请求 | `$agy 先预览 16:9 的首页配图提示词，计划保存为 hero.jpg，暂不生成。` |
 | 指定模型 | `让 agy 列出可用模型，我选好再发。` |
 
-默认沿用 CLI 的当前模型。需要指定时，在请求中写上 `agy models` 或 `grok models` 列出的模型 ID。普通开发任务不会自动外发代码。只点名一家时，仅调用这一家，失败也不会切换服务。
+默认沿用 CLI 的当前模型。咨询和代码审查可以指定 `agy models` 或 `grok models` 列出的模型 ID。普通开发任务不会自动外发代码。只点名一家时，仅调用这一家，失败也不会切换服务。
 
 咨询默认等待 300 秒，代码审查默认等待 600 秒。需要更长时间时可以说「让 agy 审查，超时设为 900 秒」，对应脚本参数 `review --timeout 900`。可选 1 至 86400 的整数秒，从启动 CLI 开始计时。超时或收到中断信号时，脚本会终止本次调用的本地进程组，不自动重发。已发出的请求仍可能消耗额度。
 
 安装后每个技能可同时运行两次。每次调用独占 `empty/` 或 `empty-2/`，两个目录都忙时会在发送前退出。两个技能各用自己的目录，互不占用。`--dry-run` 不占用工作目录。
+
+## 文生图
+
+用 `generate` 把文字描述交给所选 CLI 的内置工具，每次生成一张新图。脚本使用现有登录状态，不需要单独配置生图 API Key。此入口只收文字，不上传参考图、不编辑已有图片。要让模型评价图片，请用下方的 `visual`。
+
+在准备存图的目录执行下面的命令。第一条仅在本地预览，检查 `provider`、`prompt`、比例和目标路径。第二条会**向 agy 发送提示词并可能消耗额度**。
+
+```bash
+skills="${CODEX_HOME:-$HOME/.codex}/skills"
+prompt='薄荷绿复古收音机，右边坐着一只橙色折纸狐狸。暖白背景，午后阳光，产品摄影。'
+bash "$skills/agy/scripts/consult.sh" generate --aspect 3:2 --output ./agy-radio.jpg --dry-run <<<"$prompt"
+bash "$skills/agy/scripts/consult.sh" generate --aspect 3:2 --output ./agy-radio.jpg <<<"$prompt"
+```
+
+如需 Grok 独立生成同一画面，使用另一个文件名。以下命令只预览，确认后去掉 `--dry-run`。
+
+```bash
+bash "$skills/grok/scripts/consult.sh" generate --aspect 3:2 --output ./grok-radio.jpg --dry-run <<<"$prompt"
+```
+
+- `--output` 必填。请选择已有、可写且支持硬链接的本地目录和新文件名。建议使用 `.jpg`，也支持 `.jpeg`、`.png`。不覆盖已有文件。文件名和本地目标路径不会附加到提示词中。
+- `--aspect` 默认 `auto`，也可选 `1:1`、`3:2`、`2:3`、`16:9`、`9:16`。实际比例和分辨率由服务决定。`--timeout` 默认 300 秒。预览不需要服务 CLI 或登录。
+- 生成成功时返回一行 JSON，其中 `output` 是本地绝对路径，`mimeType` 和 `bytes` 来自原图，`aspect` 是请求的比例。请打开成图检查画面和文字。脚本不转码，若实际格式与后缀不同，会停止保存并提示已核验的原图位置。
+- 脚本仅发起一次 CLI 请求。服务可能自行处理多步生成，无法据此推断计费次数。失败、超时或中断后请先核对 CLI 会话和额度，脚本不会自动重发或换服务。
+
+### 生图工具和文件校验
+
+agy 使用内置 `image-generator`，保留沙箱及普通文件、命令、URL 和 MCP 限制。Grok 只开放 `image_gen`，关闭记忆、子代理和网页搜索。两者都通过标准输入接收提示词。脚本要求工具完成、最终事件成功、会话 ID 一致且 CLI 正常退出。
+
+脚本按本次会话 ID 在 `~/.gemini/antigravity-cli/brain/` 或 `~/.grok/sessions/` 查找唯一原图，忽略答复正文中的路径。只接受最多 16 MiB 的普通 JPEG 或 PNG 文件，检查时间、链接、字节数和文件头尾，不做完整图像解码。若 CLI 改变事件格式或保存位置，脚本会报错，请先检查原会话。CLI 自身可能保留原图和记录。
+
+生图脚本使用系统自带的 `mktemp`、`stat`、`head`、`od`、`tr`、`ln`、`rm`、`rmdir` 和 `/dev/fd`。无需配置 Node 环境或修改 PATH。
 
 ## 图片审查
 
@@ -134,7 +170,7 @@ QUESTION
 
 ## 开发与验证
 
-[agy](skills/agy/SKILL.md) 和 [grok](skills/grok/SKILL.md) 各有独立的 CLI 参数和结果校验逻辑，共用[输入检查、超时控制和 JSON 解析](scripts/consult-common.sh)。安装后文本模式只调用 Bash 内建命令和所选 CLI。图片模式共用 [Node 适配器](scripts/vision.mjs) 和 [Bash 适配器](scripts/vision.sh)。直接从源码运行时，脚本使用系统的 `mktemp`、`rmdir` 管理临时目录。
+[agy](skills/agy/SKILL.md) 和 [grok](skills/grok/SKILL.md) 各有独立的 CLI 参数和结果校验逻辑，共用[输入检查、超时控制和 JSON 解析](scripts/consult-common.sh)。安装后文本模式只调用 Bash 内建命令和所选 CLI。文生图共用 [Bash 生图脚本](scripts/generate.sh)。图片审查共用 [Node 适配器](scripts/vision.mjs) 和 [Bash 适配器](scripts/vision.sh)。直接从源码运行时，脚本使用系统的 `mktemp`、`rmdir` 管理临时目录。
 
 文本模式只返回唯一且成功的最终 JSON 事件。Antigravity 的答复在 `result.response`，Grok Build 的答复在 `result`。未知事件、重复键、转义键名、超过 64 层的嵌套、无效结果或 CLI 非零退出都会报错，不返回中间内容。
 
@@ -142,6 +178,7 @@ QUESTION
 
 ```sh
 bash tests/run.sh
+bash tests/generate.sh            # 空 PATH 下模拟两家生图、文件校验、超时和清理
 bash tests/recipient.sh           # 空 PATH 下安装、咨询、审查和双图模拟
 node --test tests/vision.test.mjs  # 可选开发测试，使用 Node 20+ 交叉验证两种适配器
 printf '%s\n' '单机配置文件如何避免写入中断？' | bash skills/agy/scripts/consult.sh ask --dry-run

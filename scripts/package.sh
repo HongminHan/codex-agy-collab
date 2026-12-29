@@ -10,9 +10,9 @@ mkdir -p dist
 stage=$(mktemp -d "$root/dist/.package.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 files=(.gitignore LICENSE README.md install.sh
-       scripts/{consult-common.sh,vision.sh,vision.mjs,package.sh}
+       scripts/{consult-common.sh,generate.sh,vision.sh,vision.mjs,package.sh}
        skills/{agy,grok}/{SKILL.md,agents/openai.yaml,scripts/consult.sh}
-       tests/{run.sh,recipient.sh,images.b64,vision.test.mjs})
+       tests/{run.sh,generate.sh,recipient.sh,images.b64,vision.test.mjs})
 for file in "${files[@]}"; do
     [[ -f $file && ! -L $file ]] || { printf '缺少发布文件或文件是符号链接 %s\n' "$file" >&2; exit 1; }
     mkdir -p "$stage/$name/$(dirname -- "$file")"

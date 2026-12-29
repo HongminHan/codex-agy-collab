@@ -6,8 +6,10 @@ umask 077
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage='用法：bash consult.sh ask|review [--model ID] [--timeout 秒] [--dry-run] < 材料'
 usage+=$'\n用法：bash consult.sh visual --image 图片 [--image 图片...] [--timeout 秒] [--dry-run] < 问题'
+usage+=$'\n用法：bash consult.sh generate --output 新图片.jpg [--aspect auto|1:1|3:2|2:3|16:9|9:16] [--timeout 秒] [--dry-run] < 画面描述'
 usage+=$'\n用法：bash consult.sh doctor'
 visual=false
+generate=false
 bash_visual=false
 images=()
 find_cli() {
@@ -35,6 +37,13 @@ case ${1-} in
         fi ;;
 esac
 case ${1-} in
+    generate)
+        unset output parent filename stage
+        runtime_dir=$(cd -P -- "${BASH_SOURCE[0]%/*}" && pwd)
+        source "$runtime_dir/generate.sh"
+        generate=true
+        timeout=300
+        aspect= output= stage= ;;
     visual) visual=true; timeout=300; task= ;;
     ask) timeout=300; task='请独立评估下面的决策。先给建议，再指出关键依据、最强反例和会改变结论的条件。证据不足时明确缺少什么，给出成本最低的验证方法。' ;;
     review) timeout=600; task='请独立审查下面的代码或补丁，优先找能触发的错误、安全问题、回归和遗漏的边界测试。按严重程度列出问题，说明位置、触发输入、实际影响和最小修复或测试。有足够依据时才引用文件和行号。区分确定的问题和待核实的假设。没有明确问题就直说，并指出审查范围的限制。' ;;
@@ -55,8 +64,19 @@ while (( $# )); do
             [[ $visual == true && -n ${2-} && ${#images[@]} -lt 16 ]] || fail "$usage"
             if [[ $2 == /* ]]; then images+=("$2"); else images+=("$PWD/$2"); fi
             shift ;;
+        --output)
+            [[ $generate == true && -z $output && -n ${2-} ]] || fail "$usage"
+            output=$2
+            shift ;;
+        --aspect)
+            [[ $generate == true && -z $aspect ]] || fail "$usage"
+            case ${2-} in
+                auto|1:1|3:2|2:3|16:9|9:16) aspect=$2 ;;
+                *) fail "$usage" ;;
+            esac
+            shift ;;
         --model)
-            [[ $visual == false ]] || fail '视觉审查使用当前模型。'
+            [[ $visual == false && $generate == false ]] || fail '视觉审查和生图使用当前模型。'
             [[ ${2-} =~ ^[a-zA-Z0-9][a-zA-Z0-9_./:-]*$ ]] || fail "请提供 $provider models 中的模型 ID。"
             model=$2
             shift ;;
@@ -188,7 +208,9 @@ quote_string() {
 }
 
 read_material
-if "$visual"; then
+if "$generate"; then
+    prepare_generation
+elif "$visual"; then
     (( ${#images[@]} > 0 )) || fail "$usage"
     select_visual_runtime || fail '未找到可用的图片运行环境，请运行 doctor。文本功能不受影响。'
     body=${body#"${body%%[![:space:]]*}"}
@@ -244,12 +266,13 @@ reserve_work() {
 }
 
 cleanup_work() {
+    if "$generate"; then cleanup_generation; fi
     if [[ -n ${pipe_dir:-} ]]; then
         PATH=/usr/bin:/bin rm -f -- "$pipe_dir/input" "$pipe_dir/output" || :
         PATH=/usr/bin:/bin rmdir -- "$pipe_dir" || :
     fi
     if [[ -n ${claim:-} ]]; then release_work; fi
-    if [[ -n ${source_work:-} ]]; then rmdir -- "$source_work"; fi
+    if [[ -n ${source_work:-} ]]; then PATH=/usr/bin:/bin rmdir -- "$source_work"; fi
 }
 
 pipe_dir= source_work= claim=
@@ -261,7 +284,7 @@ if [[ -f $script_dir/consult-common.sh ]]; then
 else
     # Source checkout, without installer-created directories.
     temp_root=$(cd -P -- "${TMPDIR:-/tmp}" && pwd)
-    work=$(mktemp -d "$temp_root/codex-$provider.XXXXXXXX")
+    work=$(PATH=/usr/bin:/bin mktemp -d "$temp_root/codex-$provider.XXXXXXXX")
     source_work=$work
     trap cleanup_work EXIT
 fi
@@ -272,6 +295,7 @@ fi
     entries=("$work"/*)
     [[ ${#entries[@]} == 0 ]]
 ) || fail '工作目录非空，未发送。'
+if "$generate"; then stage_generation; fi
 cd -P -- "$work"
 
 if "$bash_visual"; then
@@ -399,6 +423,7 @@ parse_value() {
                 next_token && [[ $token == : ]] && next_token || return 1
                 child=other
                 capture_field "$scope" "$key"
+                if "$generate"; then generation_field "$scope" "$key" || return 1; fi
                 parse_value "$child" "$((depth+1))" || return 1
                 next_token || return 1
                 [[ $token != '}' ]] || return 0
@@ -407,8 +432,10 @@ parse_value() {
         '[')
             next_token || return 1
             [[ $token != ']' ]] || return 0
+            child=other
+            if [[ $scope == subagents ]]; then child=subagent; fi
             while :; do
-                parse_value other "$((depth+1))" && next_token || return 1
+                parse_value "$child" "$((depth+1))" && next_token || return 1
                 [[ $token != ']' ]] || return 0
                 [[ $token == , ]] && next_token || return 1
             done ;;
@@ -429,18 +456,24 @@ json_rules() {
 
 final_event() {
     local LC_ALL=C line result= event status response is_error json token token_re blank
+    local session= image_tool= call_id= ev_session tool_name tool_state tool_ok ev_call
     json_rules
     while IFS= read -r line || [[ -n $line ]]; do
         valid_text "$line" || return 1
         [[ $line =~ [^[:space:]] ]] || continue
         [[ -z $result ]] || return 1
         json=$line event= status= response= is_error=
+        ev_session= tool_name= tool_state= tool_ok= ev_call=
         next_token && [[ $token == '{' ]] && parse_value root 0 || return 1
         [[ ! $json =~ [^[:space:]] ]] || return 1
+        if "$generate"; then
+            generation_event || return 1
+            [[ $event == '"result"' ]] || continue
+        fi
         accept_event || return 1
     done
     [[ -n $result ]] || return 1
-    printf '%s\n' "$result"
+    if "$generate"; then printf '%s\n' "$session"; else printf '%s\n' "$result"; fi
 }
 
 # Bash defers signal traps inside foreground command substitutions. Wait
@@ -453,10 +486,13 @@ set -m
     # Defer termination until run_cli has had a chance to reap the CLI.
     trap 'exit 1' HUP INT TERM
     answer=$(trap 'exit 1' HUP INT TERM; { run_cli | watchdog; } 3>&1) || exit 1
-    printf '%s\n' "$answer"
+    if "$generate"; then publish_generation "$answer"; else printf '%s\n' "$answer"; fi
 ) &
 supervisor=$!
 set +m
 trap 'stop_group TERM "$supervisor"' HUP INT TERM
 if "$stopping"; then stop_group TERM "$supervisor"; fi
-wait "$supervisor" 2>/dev/null || fail "未取得唯一的成功答复，请检查 $provider 的错误提示和版本。未自动重试。"
+if ! wait "$supervisor" 2>/dev/null; then
+    if "$generate"; then fail "未能确认并保存 $provider 的生图结果。请检查 CLI 版本、账号权限和本次会话，未自动重试。"; fi
+    fail "未取得唯一的成功答复，请检查 $provider 的错误提示和版本。未自动重试。"
+fi

@@ -23,9 +23,9 @@ source_dir=$root/skills/$name
 skills=${CODEX_HOME:-$HOME/.codex}/skills
 [[ $skills == /* ]] || skills=$PWD/$skills
 target=$skills/$name
-files=(SKILL.md agents/openai.yaml scripts/consult.sh scripts/consult-common.sh scripts/vision.mjs scripts/vision.sh LICENSE)
+files=(SKILL.md agents/openai.yaml scripts/consult.sh scripts/consult-common.sh scripts/generate.sh scripts/vision.mjs scripts/vision.sh LICENSE)
 sources=("$source_dir/SKILL.md" "$source_dir/agents/openai.yaml" "$source_dir/scripts/consult.sh"
-         "$root/scripts/consult-common.sh" "$root/scripts/vision.mjs" "$root/scripts/vision.sh" "$root/LICENSE")
+         "$root/scripts/consult-common.sh" "$root/scripts/generate.sh" "$root/scripts/vision.mjs" "$root/scripts/vision.sh" "$root/LICENSE")
 dirs=(agents scripts empty empty-2)
 claims=(.empty.claim .empty-2.claim)
 
@@ -85,7 +85,7 @@ cleanup() {
         if [[ ! -L $target/agents ]]; then rm -f -- "$target/agents/openai.yaml"; fi
         if [[ ! -L $target/scripts ]]; then
             rm -f -- "$target/scripts/consult.sh" "$target/scripts/consult-common.sh" \
-                "$target/scripts/vision.mjs" "$target/scripts/vision.sh"
+                "$target/scripts/generate.sh" "$target/scripts/vision.mjs" "$target/scripts/vision.sh"
         fi
         rm -f -- "$target/.empty.claim" "$target/.empty-2.claim"
         rmdir -- "$target/agents" "$target/scripts" "$target/empty" "$target/empty-2" "$target" 2>/dev/null || :

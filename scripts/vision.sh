@@ -59,8 +59,9 @@ doctor() {
     if find_cli; then printf 'CLI  %s\n' "$cli"
     else printf '未找到 %s CLI。请先安装并登录。\n' "$provider" >&2; status=1; fi
     printf '文本  Bash %s\n' "$BASH_VERSION"
-    if select_visual_runtime; then printf '图片  %s\n' "$runtime_label"
-    else printf '图片不可用，仍可咨询和审查文本。\n' >&2; status=1; fi
+    printf '生图  Bash + 系统文件工具（使用 CLI 内置生图工具）\n'
+    if select_visual_runtime; then printf '图片审查  %s\n' "$runtime_label"
+    else printf '图片审查运行环境不可用，仍可咨询、审查文本和单独检查生图。\n' >&2; status=1; fi
     printf '检查未启动服务 CLI。登录状态和模型图片能力需在实际调用时验证。\n'
     return "$status"
 }

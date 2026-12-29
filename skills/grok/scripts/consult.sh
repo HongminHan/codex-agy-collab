@@ -5,6 +5,13 @@ readonly provider=grok service='Grok Build'
 
 prepare_request() {
     message=$prompt
+    if "$generate"; then
+        # One new session. The second turn lets the model report the tool result.
+        args=(--verbatim --output-format stream-json --max-turns 3
+              --no-memory --no-subagents --disable-web-search --tools image_gen
+              --permission-mode dontAsk --allow image_gen --sandbox enabled -p)
+        return 0
+    fi
     args=(--verbatim --output-format stream-json --max-turns 1
           --no-memory --no-subagents --disable-web-search --tools ''
           --permission-mode dontAsk --deny Bash --deny Edit --deny Read --deny Grep
