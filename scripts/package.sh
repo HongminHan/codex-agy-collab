@@ -5,7 +5,7 @@ set -euo pipefail
 unset CDPATH ZIPOPT
 root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
-name=codex-agy-collab
+name=codex-sidecar
 mkdir -p dist
 stage=$(mktemp -d "$root/dist/.package.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT

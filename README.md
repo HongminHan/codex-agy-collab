@@ -1,4 +1,4 @@
-# codex-agy-collab
+# codex-sidecar
 
 在 Codex 里用 `$agy` 调用 Antigravity、`$grok` 调用 Grok Build、`$oc` 调用 OpenCode Go。三个技能独立安装，都能评估方案、审查代码和对照多张截图。可以点名一个，也可以让几家独立审查后再比较分歧。
 
@@ -31,11 +31,11 @@
 | `$grok` | [Grok Build CLI](https://docs.grok.com/build/overview) | `grok models` | `grok login` |
 | `$oc` | OpenCode CLI 或 macOS 应用内的 `opencode-cli`，需有 Go 套餐 | `opencode models --standalone` 中的 `opencode-go/` 条目 | `opencode auth login` |
 
-收到 `codex-agy-collab.zip` 后直接解压，进入包含 `install.sh` 的目录。使用分享包无需 Git。也可以取 [GitHub 源码 ZIP](https://github.com/HongminHan/codex-agy-collab/archive/refs/heads/main.zip) 或克隆已发布的版本。
+收到 `codex-sidecar.zip` 后直接解压，进入包含 `install.sh` 的目录。使用分享包无需 Git。也可以取 [GitHub 源码 ZIP](https://github.com/HongminHan/codex-sidecar/archive/refs/heads/main.zip) 或克隆已发布的版本。
 
 ```sh
-git clone git@github.com:HongminHan/codex-agy-collab.git
-cd codex-agy-collab
+git clone git@github.com:HongminHan/codex-sidecar.git
+cd codex-sidecar
 ```
 
 **默认只安装 `$agy`**
@@ -354,7 +354,7 @@ printf '%s\n' 'can_fulfill() { (( $2 > 0 && $2 < $1 )); }' | bash skills/grok/sc
 
 ## 生成分享包
 
-维护者在仓库根目录执行以下命令，用 `zip` 和 `unzip` 生成并检查 `dist/codex-agy-collab.zip`。脚本按文件清单打包工作区当前内容，包括清单内尚未提交的修改。分享前请核对改动。解压后的顶层目录为 `codex-agy-collab/`，不包含 Git 历史或本机安装状态。
+维护者在仓库根目录执行以下命令，用 `zip` 和 `unzip` 生成并检查 `dist/codex-sidecar.zip`。脚本按文件清单打包工作区当前内容，包括清单内尚未提交的修改。分享前请核对改动。解压后的顶层目录为 `codex-sidecar/`，不包含 Git 历史或本机安装状态。
 
 ```sh
 bash scripts/package.sh
