@@ -5,10 +5,11 @@ readonly provider=agy service=Antigravity
 readonly agy_settings='{"agentMode":"","toolPermission":"strict","permissions":{"deny":["read_file(*)","write_file(*)","command(*)","unsandboxed(*)","read_url(*)","execute_url(*)","mcp(*)"]}}'
 
 prepare_request() {
-    local quoted
+    local quoted settings=$agy_settings
+    if "$workspace_text"; then settings=$agy_text_settings; fi
     quote_string "$prompt"
     printf -v message '{"event":"user","message":{"content":%s}}' "$quoted"
-    args=(--no-server --disable-slash-commands --sandbox --settings "$agy_settings"
+    args=(--no-server --disable-slash-commands --sandbox --settings "$settings"
           --input-format stream-json --output-format stream-json --print-timeout "${timeout}s")
 }
 

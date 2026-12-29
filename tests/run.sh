@@ -32,10 +32,11 @@ reject() {
 
 install_skill
 install_skill
-[[ ! -e $CODEX_HOME/skills/grok ]] || fail
+[[ ! -e $CODEX_HOME/skills/grok && ! -e $CODEX_HOME/skills/oc ]] || fail
 reject install_skill bad
 reject install_skill ../grok
 reject install_skill agy grok
+reject install_skill agy oc
 reject install_skill --uninstall --uninstall
 cmp "$script" "$root/skills/agy/scripts/consult.sh"
 cmp "$dest/scripts/consult-common.sh" "$root/scripts/consult-common.sh"
@@ -195,7 +196,8 @@ consult ask --dry-run <material >ask
 success='{"event":"result","result":{"status":"SUCCESS","response":"模型意见"}}'
 printf '%s\n' "$success" >"$TRACE/reply"
 [[ $(consult review --model demo-high <material) == "$success" ]] || fail
-[[ $(cat "$TRACE/count") == x && $(cat "$TRACE/cwd") -ef $dest/empty ]] || fail
+[[ $(cat "$TRACE/count") == x && $(cat "$TRACE/cwd") == */tmp/codex-agy-work.* &&
+   ! -e $(cat "$TRACE/cwd") ]] || fail
 request=$(cat "$TRACE/request")
 args=$(cat "$TRACE/args")
 [[ $request == '{"event":"user","message":{"content":"'* && $request != *$'\n'* ]] || fail
@@ -203,7 +205,8 @@ args=$(cat "$TRACE/args")
 [[ $args == *$'--model\ndemo-high'* && $args == *--disable-slash-commands* && $args == *--sandbox* ]] || fail
 [[ $args == *$'--print-timeout\n600s'* ]] || fail
 [[ $args != *--dangerously-skip-permissions* && $args != *--continue* && $args != *second* ]] || fail
-for action in command read_file write_file mcp read_url execute_url unsandboxed; do
+[[ $args == *'"agentMode":"accept-edits"'* && $args != *'read_file(*)'* && $args != *'write_file(*)'* ]] || fail
+for action in command mcp read_url execute_url unsandboxed; do
     [[ $args == *"\"$action(*)\""* ]] || fail
 done
 printf 'ok - one JSON message, isolated workspace, model, preview and permissions\n'
@@ -559,11 +562,7 @@ for helper in "$root/skills/agy/scripts/consult.sh" "$script"; do
         IFS= read -r -t 1 _ <&7 || :
         if kill -0 "$cli" 2>/dev/null; then fail; fi
     fi
-    if [[ $helper == "$script" ]]; then
-        [[ $(cat "$TRACE/work") -ef $dest/empty && ! -s $dest/.empty.claim ]] || fail
-    else
-        [[ ! -d $(cat "$TRACE/work") ]] || fail
-    fi
+    [[ ! -d $(cat "$TRACE/work") && ! -s $dest/.empty.claim ]] || fail
 done
 printf 'ok - cancellation stops the CLI and releases installed and temporary workspaces\n'
 

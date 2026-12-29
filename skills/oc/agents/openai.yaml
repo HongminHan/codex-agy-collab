@@ -1,0 +1,3 @@
+interface:
+  display_name: "oc 第二意见与媒体审查"
+  short_description: "通过 OpenCode Go 咨询、审查和验证代码，对比图片、转写语音和审查视频"

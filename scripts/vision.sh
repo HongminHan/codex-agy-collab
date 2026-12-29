@@ -15,7 +15,8 @@ probe_node() {
 
 system_tools() {
     local PATH=/usr/bin:/bin:/usr/sbin:/sbin tool
-    for tool in head base64 tr od stat mktemp mkfifo rm rmdir; do
+    if [[ $provider == oc ]]; then set -- chmod "$@"; else set -- mkfifo "$@"; fi
+    for tool in head base64 tr od stat mktemp rm rmdir "$@"; do
         type -P "$tool" >/dev/null || { printf '缺少系统工具 %s\n' "$tool" >&2; return 1; }
     done
     if type -P sha256sum >/dev/null; then digest=(sha256sum)
@@ -24,15 +25,23 @@ system_tools() {
     else printf '未找到 SHA-256 工具。\n' >&2; return 1; fi
     printf 'YQ==' | base64 -d >/dev/null 2>&1 || return 1
     "${digest[@]}" </dev/null >/dev/null 2>&1 || return 1
-    bash_acp=true
     runtime_label="Bash + 系统工具 (${digest[0]})"
+}
+
+edit_tools() {
+    if [[ $provider == grok ]]; then
+        [[ -w /tmp && -x /tmp ]] && system_tools ln chmod
+    else
+        system_tools ln
+    fi
 }
 
 select_visual_runtime() {
     local app candidate
+    if [[ $provider == oc ]]; then system_tools; return; fi
     unset NODE_OPTIONS NODE_PATH
     case ${CODEX_AGY_NODE:-} in
-        system) system_tools; return ;;
+        system) bash_acp=true; system_tools; return ;;
         '') ;;
         *) probe_node "$CODEX_AGY_NODE" CODEX_AGY_NODE || {
                printf 'CODEX_AGY_NODE 需要可用的 Node.js 20+ 绝对路径或 system。\n' >&2
@@ -51,6 +60,7 @@ select_visual_runtime() {
         done
     fi
     if candidate=$(type -P node) && probe_node "$candidate" PATH; then return 0; fi
+    bash_acp=true
     system_tools
 }
 
@@ -59,11 +69,23 @@ doctor() {
     if find_cli; then printf 'CLI  %s\n' "$cli"
     else printf '未找到 %s CLI。请先安装并登录。\n' "$provider" >&2; status=1; fi
     printf '文本  Bash %s\n' "$BASH_VERSION"
-    printf '生图  Bash + 系统文件工具（使用 CLI 内置生图工具）\n'
+    if [[ $provider != grok ]]; then
+        if [[ -f $runtime_dir/workspace.sh && -w /tmp && -x /tmp ]]; then
+            printf '咨询和代码审查  workspace（默认临时目录，可选 research 或 safe）\n'
+        else printf '请检查 %s 工作区脚本和 /tmp 目录权限。\n' "$provider" >&2; status=1; fi
+    fi
+    if [[ $provider == oc ]]; then
+        printf '文本与图片  %s\n音视频  %s\n' "$oc_default" "$oc_media"
+    else
+        printf '生图  Bash + 系统文件工具（使用 CLI 内置生图工具）\n'
+        if [[ -f $runtime_dir/edit.sh && -f $runtime_dir/generate.sh ]] && edit_tools; then
+            printf '图片编辑  %s\n' "$runtime_label"
+        else printf '图片编辑缺少本地脚本、系统工具或可写临时目录。\n' >&2; status=1; fi
+    fi
     if select_visual_runtime; then printf '图片审查  %s\n' "$runtime_label"
-    else printf '图片审查运行环境不可用，仍可咨询、审查文本和单独检查生图。\n' >&2; status=1; fi
-    if [[ $provider == agy ]]; then
-        if [[ -f $script_dir/media.sh ]] && system_tools; then
+    else printf '图片审查运行环境不可用，仍可咨询和审查文本。\n' >&2; status=1; fi
+    if [[ $provider != grok ]]; then
+        if [[ -f $runtime_dir/media.sh ]] && system_tools; then
             printf '音频、转写和视频审查  %s\n' "$runtime_label"
         else printf '音视频处理缺少本地脚本或系统工具。\n' >&2; status=1; fi
     fi
@@ -98,17 +120,25 @@ snapshot_attachment() {
     [[ $hash =~ ^[0-9a-f]{64}$ ]] || fail '附件摘要计算失败。'
 }
 
-read_image() {
-    local size encoded first last hash id kind
+snapshot_picture() {
+    local last
     snapshot_attachment "$1" 4194304
-    total=$((total + size))
-    (( total <= 12582912 )) || fail '图片总量超过 12 MiB，请分组。'
     last=$(printf '%s' "${encoded: -24}" | base64 -d | od -An -tx1 | tr -d ' \n')
     if [[ $first == 89504e470d0a1a0a????????49484452* && $last == *49454e44???????? ]]; then
         kind=image/png
     elif [[ $first == ffd8* && $last == *ffd9 ]]; then
         kind=image/jpeg
-    else fail '仅接受 PNG 或 JPEG 截图。'; fi
+    else fail '仅接受 PNG 或 JPEG 图片。'; fi
+}
+
+read_image() {
+    local size encoded first hash id kind
+    snapshot_picture "$1"
+    if (( ${#image_hashes[@]} )); then
+        [[ ${image_hashes[index]} == "$hash" ]] || fail '图片与预览的 SHA-256 不符，未发送。请重新核对。'
+    fi
+    total=$((total + size))
+    (( total <= 12582912 )) || fail '图片总量超过 12 MiB，请分组。'
     printf -v id 'F%02d' "$((index+1))"
     if (( index )); then metadata+=,; fi
     metadata+="{\"id\":\"$id\",\"mimeType\":\"$kind\",\"bytes\":$size,\"sha256\":\"$hash\"}"
@@ -124,15 +154,20 @@ prepare_images() {
     for index in "${!images[@]}"; do read_image "${images[index]}"; done
     capability=image
     attachment_info="\"images\":[$metadata]"
-    prepare_acp_prompt
+    if [[ $provider == oc ]]; then
+        body=$'图片按附件顺序编号为 F01、F02 等。\n'$body
+        attachment_info='"mode":"visual",'$attachment_info
+    fi
+    prepare_attachment_prompt
 }
 
-prepare_acp_prompt() {
-    local quoted
+prepare_attachment_prompt() {
+    local quoted details=
+    if [[ $provider == oc ]]; then details="\"model\":\"$model\","; fi
     quote_string "$body"
     question=$quoted
     if "$preview"; then
-        printf '{"provider":"%s","preview":true,"text":%s,%s}\n' "$provider" "$question" "$attachment_info"
+        printf '{"provider":"%s","preview":true,%s"text":%s,%s}\n' "$provider" "$details" "$question" "$attachment_info"
         exit 0
     fi
 }
@@ -154,7 +189,7 @@ make_acp_pipe() {
 
 # Reuse the strict JSON reader from consult-common.sh. Each path is
 # explicit so a nested id, error or echoed text cannot stand in for a reply.
-capture_field() {
+capture_acp_field() {
     case "$1:$2" in
         'root:"jsonrpc"') rpc=$token ;;
         'root:"id"') rid=$token ;;
@@ -171,6 +206,13 @@ capture_field() {
         'params:"sessionId"') update_session=$token ;;
         'params:"update"') child=update ;;
         'update:"sessionUpdate"') update=$token ;;
+        'update:"toolCallId"') ev_call=$token ;;
+        'update:"name"') tool_name=$token ;;
+        'update:"args"') child=tool_input ;;
+        'tool_input:"TypeName"') subagent=$token ;;
+        'tool_input:"Prompt"') sub_prompt=$token ;;
+        'update:"status"') tool_state=$token ;;
+        'update:"kind"') tool_kind=$token ;;
         'update:"content"') child=content ;;
         'content:"type"') kind=$token ;;
         'content:"text"') chunk=$token ;;
@@ -179,7 +221,9 @@ capture_field() {
 
 acp_reply() {
     local expected=$1 json token rpc rid method rpc_error update_session update kind chunk
+    local ev_call tool_name tool_state tool_kind subagent sub_prompt
     while IFS= read -r json; do
+        ev_call= tool_name= tool_state= tool_kind= subagent= sub_prompt=
         rpc= rid= method= rpc_error= update_session= update= kind= chunk=
         protocol= capable= new_session= reason=
         valid_text "$json" && next_token && [[ $token == '{' ]] && parse_value root 0 ||
@@ -191,8 +235,12 @@ acp_reply() {
         fi
         [[ -z $rid ]] || fail '拒绝外部工具或权限请求。'
         [[ $method == '"session/update"' && -n $session && $session == "$update_session" ]] || continue
-        [[ $update == '"'* && $update != *'\'* && $update != '"tool_call'* ]] ||
-            fail '检测到工具请求或无效通知，终止审查。'
+        [[ $update == '"'* && $update != *'\'* ]] || fail '无效的 ACP 通知。'
+        if [[ $update == '"tool_call'* ]]; then
+            [[ $edit == true && $expected == 3 ]] && agy_edit_event ||
+                fail '检测到未授权的工具请求或异常状态，已停止。'
+            continue
+        fi
         if [[ $expected == 3 && $update == '"agent_message_chunk"' && $kind == '"text"' ]]; then
             [[ $chunk == '"'* ]] || fail '无效的文字片段。'
             answer+=${chunk:1:${#chunk}-2}
@@ -206,6 +254,7 @@ acp_reply() {
 # both ends, including blocked writes of large attachments.
 acp_chat() {
     local LC_ALL=C token_re blank quoted protocol capable new_session reason index session= answer=
+    local image_tool= call_id=
     json_rules
     printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}' >&6
     acp_reply 1
@@ -216,9 +265,12 @@ acp_chat() {
     acp_reply 2
     [[ $new_session == '"'* && ! $new_session =~ $blank ]] || fail '无有效会话。'
     session=$new_session
+    if "$edit"; then valid_session_id "$session" || fail '无效的编辑会话 ID，未发送图片。'; fi
     {
         printf '{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":%s,"prompt":[{"type":"text","text":%s}' "$session" "$question"
-        if [[ -n $media_mode ]]; then
+        if "$edit"; then
+            printf ',{"type":"image","mimeType":"%s","data":"%s"}' "${mime[0]}" "${payload[0]}"
+        elif [[ -n $media_mode ]]; then
             emit_media
         else
             for index in "${!payload[@]}"; do
@@ -230,6 +282,11 @@ acp_chat() {
     } >&6
     acp_reply 3
     [[ $reason == '"end_turn"' && ! \"$answer\" =~ $blank ]] || fail '未获得完整的媒体答复。'
+    if "$edit"; then
+        [[ $image_tool == done ]] || fail '未确认图片编辑工具完成。'
+        printf '%s\n' "${session:1:36}"
+        return 0
+    fi
     printf '{"provider":"%s","stopReason":"end_turn",%s,"answer":"%s"}\n' \
         "$provider" "$attachment_info" "$answer"
 }

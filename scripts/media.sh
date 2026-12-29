@@ -1,4 +1,4 @@
-# Antigravity ACP v1. The uploaded bytes include the original metadata.
+# Shared by agy ACP and oc file uploads. Bytes include the original metadata.
 # Match both the requested kind and the container. No decoding or conversion.
 media_format() {
     local ext=${media_path##*.}
@@ -39,7 +39,7 @@ prepare_media() {
     body=$instruction$'\n'$body
     printf -v attachment_info '"mode":"%s","media":{"mimeType":"%s","bytes":%s,"sha256":"%s"}' \
         "$media_mode" "$mime" "$size" "$hash"
-    prepare_acp_prompt
+    prepare_attachment_prompt
     payload=("$encoded")
 }
 

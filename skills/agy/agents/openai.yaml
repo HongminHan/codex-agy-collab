@@ -1,3 +1,3 @@
 interface:
-  display_name: "agy 第二意见、媒体审查与生图"
-  short_description: "请 agy 评估方案、审查代码与图片、理解音频、转写语音、审查视频或生图"
+  display_name: "agy 第二意见、媒体审查、生图与改图"
+  short_description: "请 agy 在工作区评估方案、审查和验证代码，或审查媒体、转写语音、生成和编辑图片"

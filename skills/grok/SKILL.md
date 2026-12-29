@@ -1,20 +1,33 @@
 ---
 name: grok
 license: MIT
-description: 用户说“让 grok 生图”“用 Grok Build 画图”时，调用原生文生图。支持经授权的单图、多图盲审和界面视觉审查。在用户要求“问问 grok”“让 Grok Build 审查代码”“拿不准就问 grok”等独立咨询或审查时，通过本机 Grok Build CLI 获取第二意见并核验。普通开发、一般代码审查、讨论 Grok 及其配置时不外发。
+description: 用户说“让 grok 生图”“用 Grok Build 画图”“让 grok 编辑图片”时，调用原生文生图或图片编辑工具。支持经授权的单图、多图盲审和界面视觉审查。在用户要求“问问 grok”“让 Grok Build 审查代码”“拿不准就问 grok”等独立咨询或审查时，通过本机 Grok Build CLI 获取第二意见并核验。普通开发、一般代码审查、讨论 Grok 及其配置时不外发。
 ---
 
-# Grok Build 第二意见与生图
+# Grok Build 第二意见、生图与改图
 
-仅在用户明确要求或授权本次任务调用 Grok 咨询、审查或生图时使用。每次调用会向 Grok 发送材料，使用账号额度并可能保留会话。不要把对其他模型的授权当作对 Grok 的授权。若用户明确要求多方审查，分别独立提交相同的已核对材料，区分各方意见。
+仅在用户明确要求或授权本次任务调用 Grok 咨询、审查、生图或改图时使用。每次调用会向 Grok 发送材料，使用账号额度并可能保留会话。不要把对其他模型的授权当作对 Grok 的授权。若用户明确要求多方审查，分别独立提交相同的已核对材料，区分各方意见。
 
 ## 本地环境
 
 始终以本 SKILL.md 所在目录定位 `scripts/consult.sh`。如需检查，在该目录运行 `bash scripts/consult.sh doctor`。它只检查本地 CLI 路径和运行环境，不核验登录或图片能力。文本不需要 Node.js。遇到自定义 CLI 位置时可为本次调用设置 `CODEX_GROK_CLI` 为已核实的可执行文件绝对路径。不要替用户下载软件、修改 PATH 或改写全局配置。
 
+## 图片编辑
+
+用 `edit` 修改一张已有图片。只向 Grok Build 发送用户授权的那张本地 JPEG 或 PNG 普通文件，最大 4 MiB。先核对画面、来源、EXIF 等元数据和修改要求。服务会收到原始字节并可能保留会话。只向 `image_edit` 提供隔离目录内的只读副本。预览中的 `<REFERENCE>` 在发送时替换为副本的绝对路径。保留沙箱、禁用记忆、子代理与网页搜索。
+
+```bash
+bash "${CODEX_HOME:-$HOME/.codex}/skills/grok/scripts/consult.sh" edit --dry-run \
+  --image ./radio.jpg --output ./grok-edited.jpg <<<'把收音机外壳改成樱桃红，把 WAVE 换成 FM88，保留其他细节。'
+```
+
+1. 先用 `--dry-run` 核对 `provider`、`input`、`prompt` 和 `output`。确认授权覆盖接收方与原图。使用已有目录下的新文件名，优先选 `.jpg`。不覆盖、不转码。默认超时 300 秒，可用 `--timeout` 调整。
+2. 保持图片、修改要求和目标不变，用 `--sha256` 加预览返回的 `input.sha256` 替换 `--dry-run`，只执行一次。摘要变化时停止并重新核对。无需重复索取已有授权。
+3. 只在退出码为零、`provider` 为 `grok`、`mode` 为 `edit`、输入摘要相符且 `output` 为指定的新文件时，打开成品与原图比对。检查指定改动和意外变化，展示结果。不要读取模型自报的路径。失败或超时可能消耗额度，不自动重发、改用文生图、换服务或调用外部 API。
+
 ## 文生图
 
-仅在用户授权 Grok Build 生图时调用 `generate`，使用 CLI 内置的 `image_gen`。只发送画面描述，先核对文字，移除凭据、私密信息和无关上下文。仅支持文字生成一张新图。需要参考图或改图时说明此入口的限制，不要自动外发图片。生图无需 Node.js。
+仅在用户授权 Grok Build 生图时调用 `generate`，使用 CLI 内置的 `image_gen`。只发送画面描述，先核对文字，移除凭据、私密信息和无关上下文。修改已有图片用 `edit`，仅审查图片用 `visual`。生图和编辑均无需 Node.js。
 
 ```bash
 bash "${CODEX_HOME:-$HOME/.codex}/skills/grok/scripts/consult.sh" generate --dry-run \

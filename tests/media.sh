@@ -37,7 +37,7 @@ install_skill
 skill="$home/.codex/skills/agy"
 installed=$skill/scripts/consult.sh
 entry=$installed
-cmp "$root/skills/agy/scripts/media.sh" "$skill/scripts/media.sh"
+cmp "$root/scripts/media.sh" "$skill/scripts/media.sh"
 run transcribe --audio "$wav" --dry-run </dev/null >preview
 info=$(cat preview)
 [[ $info == *'"preview":true'*'逐字转写'*'"mode":"transcribe"'*'"mimeType":"audio/wav","bytes":52'*"$wavhash"* ]] || fail
